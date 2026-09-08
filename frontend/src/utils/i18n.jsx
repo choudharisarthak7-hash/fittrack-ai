@@ -69,23 +69,79 @@ export const TRANSLATIONS = {
     incorrect_form: "Incorrect Form",
     low_confidence: "Low Confidence",
 
-    // Exercise Instructions & Warnings
+    // Exercise Instructions & Warnings for All 15 Exercises
     warn_squat_deep: "Go lower safely! Avoid knee strain.",
     warn_squat_deep_inst: "Push hips down and bend knees to 90 degrees.",
     warn_squat_back: "Keep your back straight! Do not lean forward.",
     warn_squat_back_inst: "Chest up! Keep your spine neutral during squat.",
+    warn_squat_shallow: "Go lower into the squat!",
+    warn_squat_shallow_inst: "Lower your hips below knee level.",
+
     warn_pushup_spine: "Keep your back straight! Engage your core.",
     warn_pushup_spine_inst: "Tighten core and align hips with shoulders.",
-    warn_bicep_elbow: "Keep your elbows pinned to your ribs!",
-    warn_bicep_elbow_inst: "Keep elbows glued to sides without swinging body.",
-    warn_shoulder_overhead: "Press fully overhead!",
-    warn_shoulder_overhead_inst: "Push arms fully straight overhead.",
-    warn_lateral_height: "Do not raise arms above shoulder height!",
-    warn_lateral_height_inst: "Keep arms parallel to shoulder level.",
-    warn_plank_sagging: "Sagging hips detected! Lift your core.",
-    warn_plank_sagging_inst: "Engage your abdominal muscles to raise hips.",
+    warn_pushup_hips_high: "Lower your hips! Keep body straight.",
+    warn_pushup_hips_high_inst: "Lower your hips into a straight plank line.",
+    warn_pushup_depth: "Lower your chest deeper!",
+    warn_pushup_depth_inst: "Bend elbows to 90 degrees before pushing up.",
+
+    warn_lunge_torso: "Keep your torso upright!",
+    warn_lunge_torso_inst: "Keep your upper body straight without leaning.",
     warn_lunge_depth: "Step deeper into the lunge!",
     warn_lunge_depth_inst: "Lower back knee close to the floor.",
+
+    warn_bicep_elbow: "Keep your elbows pinned to your ribs!",
+    warn_bicep_elbow_inst: "Keep elbows glued to sides without swinging body.",
+    warn_bicep_curl_higher: "Curl higher to top!",
+    warn_bicep_curl_higher_inst: "Contract your biceps fully at top of motion.",
+
+    warn_hammer_elbow: "Keep your elbows close to your torso!",
+    warn_hammer_elbow_inst: "Avoid swinging shoulders during hammer curl.",
+    warn_hammer_curl_higher: "Curl higher with neutral grip!",
+    warn_hammer_curl_higher_inst: "Bring thumbs up towards shoulders.",
+
+    warn_shoulder_uneven: "Press both arms evenly!",
+    warn_shoulder_uneven_inst: "Push both dumbbells overhead simultaneously.",
+    warn_shoulder_overhead: "Press fully overhead!",
+    warn_shoulder_overhead_inst: "Push arms fully straight overhead.",
+
+    warn_lateral_height: "Do not raise arms above shoulder height!",
+    warn_lateral_height_inst: "Keep arms parallel to shoulder level.",
+    warn_lateral_raise_higher: "Raise arms to shoulder level!",
+    warn_lateral_raise_higher_inst: "Lift arms up to 90 degrees shoulder abduction.",
+
+    warn_dip_depth: "Lower your body deeper into dip!",
+    warn_dip_depth_inst: "Bend elbows to 90 degrees before pushing back up.",
+    warn_dip_extend: "Extend arms fully at top!",
+    warn_dip_extend_inst: "Lock out triceps at top of dip motion.",
+
+    warn_plank_sagging: "Sagging hips detected! Lift your core.",
+    warn_plank_sagging_inst: "Engage your abdominal muscles to raise hips.",
+    warn_plank_hips_high: "Lower your hips! Align body straight.",
+    warn_plank_hips_high_inst: "Flatten your hips to form a straight line.",
+
+    warn_situp_higher: "Come up higher into full sit-up!",
+    warn_situp_higher_inst: "Lift chest all the way up to knees.",
+
+    warn_crunch_higher: "Lift your shoulders higher off floor!",
+    warn_crunch_higher_inst: "Contract abs to lift shoulder blades up.",
+
+    warn_leg_raise_straight: "Keep your legs straighter!",
+    warn_leg_raise_straight_inst: "Avoid bending knees while raising legs.",
+    warn_leg_raise_higher: "Raise your legs higher!",
+    warn_leg_raise_higher_inst: "Lift legs up toward 90 degree angle.",
+
+    warn_jack_arms: "Raise your arms fully overhead!",
+    warn_jack_arms_inst: "Touch hands together above head during jack.",
+    warn_jack_legs: "Open your legs wider!",
+    warn_jack_legs_inst: "Jump feet wider than shoulder width.",
+
+    warn_climber_spine: "Keep your body straight in plank position!",
+    warn_climber_spine_inst: "Do not raise hips high while driving knees.",
+    warn_climber_drive: "Drive your knee closer to your chest!",
+    warn_climber_drive_inst: "Pull knee rapidly up toward elbows.",
+
+    warn_burpee_sequence: "Complete full plank and stand sequence!",
+    warn_burpee_sequence_inst: "Drop to full plank then jump up to standing.",
 
     // End Task Modal
     end_task_title: "End Workout Task",
@@ -168,18 +224,74 @@ export const TRANSLATIONS = {
     warn_squat_deep_inst: "कमर खाली करून गुडघे ९० अंशापर्यंत वाकवा.",
     warn_squat_back: "पाठीचा कणा सरळ ठेवा! पुढे झुकू नका.",
     warn_squat_back_inst: "छाती वर ठेवा आणि पाठ सरळ ठेवा.",
+    warn_squat_shallow: "व्यायामात आणखी खाली जा!",
+    warn_squat_shallow_inst: "गुडघ्यांच्या पातळीच्या खाली कमर आणा.",
+
     warn_pushup_spine: "पाठीचा कणा सरळ ठेवा! पोट घट्ट ठेवा.",
     warn_pushup_spine_inst: "पोट घट्ट ठेवून कमर सरळ रेषेत आणा.",
-    warn_bicep_elbow: "कोपर छातीला टेकवून ठेवा!",
-    warn_bicep_elbow_inst: "कोपर शरीराला टेकवून ठेवा, शरीर हालवू नका.",
-    warn_shoulder_overhead: "हात पूर्णपणे वर करा!",
-    warn_shoulder_overhead_inst: "हात पूर्णपणे वर सरळ करा.",
-    warn_lateral_height: "हात खांद्याच्या वर नेऊ नका!",
-    warn_lateral_height_inst: "हात खांद्याच्या रेषेत समांतर ठेवा.",
-    warn_plank_sagging: "कमर खाली झुकली आहे! पोट वर करा.",
-    warn_plank_sagging_inst: "पोटाचे स्नायू आवळून कमर वर उचला.",
+    warn_pushup_hips_high: "कमर खाली करा! शरीर सरळ ठेवा.",
+    warn_pushup_hips_high_inst: "कमर खाली करून सरळ रेषेत आणा.",
+    warn_pushup_depth: "छाती आणखी खाली आणा!",
+    warn_pushup_depth_inst: "कोपर ९० अंशापर्यंत वाकवा.",
+
+    warn_lunge_torso: "शरीर सरळ ठेवा!",
+    warn_lunge_torso_inst: "पुढे न झुकता पाठ सरळ ठेवा.",
     warn_lunge_depth: "लंजमध्ये आणखी खाली जा!",
     warn_lunge_depth_inst: "मागील गुडघा जमिनीच्या जवळ आणा.",
+
+    warn_bicep_elbow: "कोपर छातीला टेकवून ठेवा!",
+    warn_bicep_elbow_inst: "कोपर शरीराला टेकवून ठेवा, शरीर हालवू नका.",
+    warn_bicep_curl_higher: "हात आणखी वर करा!",
+    warn_bicep_curl_higher_inst: "वरच्या बाजूला बायसेप्स पूर्ण आकुंचित करा.",
+
+    warn_hammer_elbow: "कोपर शरीराच्या जवळ ठेवा!",
+    warn_hammer_elbow_inst: "हॅमर कर्ल करताना खांदे हालवू नका.",
+    warn_hammer_curl_higher: "हात आणखी वर आणा!",
+    warn_hammer_curl_higher_inst: "अंगठे खांद्याकडे वर आणा.",
+
+    warn_shoulder_uneven: "दोन्ही हात समान वेगाने वर करा!",
+    warn_shoulder_uneven_inst: "दोन्ही हात एकाच वेळी वर दाबा.",
+    warn_shoulder_overhead: "हात पूर्णपणे वर करा!",
+    warn_shoulder_overhead_inst: "हात पूर्णपणे वर सरळ करा.",
+
+    warn_lateral_height: "हात खांद्याच्या वर नेऊ नका!",
+    warn_lateral_height_inst: "हात खांद्याच्या रेषेत समांतर ठेवा.",
+    warn_lateral_raise_higher: "हात खांद्याच्या पातळीपर्यंत उचला!",
+    warn_lateral_raise_higher_inst: "हात ९० अंशापर्यंत वर उचला.",
+
+    warn_dip_depth: "शरीर आणखी खाली आणा!",
+    warn_dip_depth_inst: "कोपर ९० अंशापर्यंत वाकवा.",
+    warn_dip_extend: "वर आल्यावर हात सरळ करा!",
+    warn_dip_extend_inst: "ट्रायसेप्स पूर्ण सरळ करा.",
+
+    warn_plank_sagging: "कमर खाली झुकली आहे! पोट वर करा.",
+    warn_plank_sagging_inst: "पोटाचे स्नायू आवळून कमर वर उचला.",
+    warn_plank_hips_high: "कमर खाली करा! शरीर सरळ रेषेत आणा.",
+    warn_plank_hips_high_inst: "कमर सरळ रेषेत आणा.",
+
+    warn_situp_higher: "पूर्णपणे वर या!",
+    warn_situp_higher_inst: "छाती गुडघ्यांपर्यंत पूर्ण वर आणा.",
+
+    warn_crunch_higher: "खांदे आणखी वर उचला!",
+    warn_crunch_higher_inst: "पोटावर ताण देऊन खांदे वर उचला.",
+
+    warn_leg_raise_straight: "पाय सरळ ठेवा!",
+    warn_leg_raise_straight_inst: "पाय उचलताना गुडघे वाकवू नका.",
+    warn_leg_raise_higher: "पाय आणखी वर उचला!",
+    warn_leg_raise_higher_inst: "पाय ९० अंशापर्यंत वर आणा.",
+
+    warn_jack_arms: "हात पूर्णपणे डोक्यावर न्या!",
+    warn_jack_arms_inst: "डोक्यावर दोन्ही हात एकत्र स्पर्श करा.",
+    warn_jack_legs: "पाय आणखी रुंद करा!",
+    warn_jack_legs_inst: "उडी मारताना पाय खांद्यापेक्षा जास्त पसरवा.",
+
+    warn_climber_spine: "फळ्याच्या स्थितीत शरीर सरळ ठेवा!",
+    warn_climber_spine_inst: "गुडघे पुढे आणताना कमर वर उचलू नका.",
+    warn_climber_drive: "गुडघा छातीजवळ आणा!",
+    warn_climber_drive_inst: "गुडघा वेगाने कोपराकडे ओढा.",
+
+    warn_burpee_sequence: "पूर्ण बर्पी क्रम पूर्ण करा!",
+    warn_burpee_sequence_inst: "खाली जाऊन फळी करा आणि उडी मारून उभे राहा.",
 
     // End Task Modal
     end_task_title: "कार्य समाप्ती",
@@ -262,18 +374,74 @@ export const TRANSLATIONS = {
     warn_squat_deep_inst: "कूल्हे नीचे करें और घुटनों को 90 डिग्री तक मोड़ें।",
     warn_squat_back: "अपनी पीठ सीधी रखें! आगे न झुकें।",
     warn_squat_back_inst: "छाती ऊपर रखें और रीढ़ सीधी रखें।",
+    warn_squat_shallow: "और नीचे जाएं!",
+    warn_squat_shallow_inst: "कूल्हों को घुटने के स्तर से नीचे लाएं।",
+
     warn_pushup_spine: "अपनी पीठ सीधी रखें! कोर को व्यस्त रखें।",
     warn_pushup_spine_inst: "कोर को कस लें और पीठ को सीधा रखें।",
-    warn_bicep_elbow: "अपनी कोहनी को पसलियों से सटा कर रखें!",
-    warn_bicep_elbow_inst: "कोहनी को शरीर से सटा कर रखें, झूला न झूलें।",
-    warn_shoulder_overhead: "पूरी तरह से ऊपर दबाएं!",
-    warn_shoulder_overhead_inst: "भुजाओं को पूरी तरह ऊपर सीधा उठाएं।",
-    warn_lateral_height: "कंधे की ऊंचाई से ऊपर हाथ न उठाएं!",
-    warn_lateral_height_inst: "हाथों को कंधे के समानांतर रखें।",
-    warn_plank_sagging: "कमर नीचे झुक रही है! कोर उठाएं।",
-    warn_plank_sagging_inst: "पेट की मांसपेशियों को कसकर कमर ऊपर उठाएं।",
+    warn_pushup_hips_high: "कमर नीचे करें! शरीर सीधा रखें।",
+    warn_pushup_hips_high_inst: "कमर को नीचे करके सीधी रेखा बनाएं।",
+    warn_pushup_depth: "छाती और नीचे लाएं!",
+    warn_pushup_depth_inst: "कोहनी को 90 डिग्री तक मोड़ें।",
+
+    warn_lunge_torso: "शरीर सीधा रखें!",
+    warn_lunge_torso_inst: "आगे झुके बिना पीठ सीधी रखें।",
     warn_lunge_depth: "लंज में और नीचे जाएं!",
     warn_lunge_depth_inst: "पीछे वाले घुटने को फर्श के पास लाएं।",
+
+    warn_bicep_elbow: "अपनी कोहनी को पसलियों से सटा कर रखें!",
+    warn_bicep_elbow_inst: "कोहनी को शरीर से सटा कर रखें, झूला न झूलें।",
+    warn_bicep_curl_higher: "हाथ और ऊपर लाएं!",
+    warn_bicep_curl_higher_inst: "शीर्ष पर बाइसेप्स को पूरा सिकोड़ें।",
+
+    warn_hammer_elbow: "कोहनी को शरीर के पास रखें!",
+    warn_hammer_elbow_inst: "हैमर कर्ल के दौरान कंधे न हिलाएं।",
+    warn_hammer_curl_higher: "हाथ और ऊपर लाएं!",
+    warn_hammer_curl_higher_inst: "अंगूठों को कंधों की ओर ऊपर लाएं।",
+
+    warn_shoulder_uneven: "दोनों हाथों को समान रूप से ऊपर दबाएं!",
+    warn_shoulder_uneven_inst: "दोनों हाथों को एक साथ ऊपर उठाएं।",
+    warn_shoulder_overhead: "पूरी तरह से ऊपर दबाएं!",
+    warn_shoulder_overhead_inst: "भुजाओं को पूरी तरह ऊपर सीधा उठाएं।",
+
+    warn_lateral_height: "कंधे की ऊंचाई से ऊपर हाथ न उठाएं!",
+    warn_lateral_height_inst: "हाथों को कंधे के समानांतर रखें।",
+    warn_lateral_raise_higher: "हाथों को कंधे के स्तर तक उठाएं!",
+    warn_lateral_raise_higher_inst: "हाथों को 90 डिग्री तक ऊपर उठाएं।",
+
+    warn_dip_depth: "शरीर को और नीचे लाएं!",
+    warn_dip_depth_inst: "कोहनी को 90 डिग्री तक मोड़ें।",
+    warn_dip_extend: "ऊपर आने पर हाथ सीधे करें!",
+    warn_dip_extend_inst: "शीर्ष पर ट्राइसेप्स को पूरा सीधा करें।",
+
+    warn_plank_sagging: "कमर नीचे झुक रही है! कोर उठाएं।",
+    warn_plank_sagging_inst: "पेट की मांसपेशियों को कसकर कमर ऊपर उठाएं।",
+    warn_plank_hips_high: "कमर नीचे करें! शरीर सीधा रखें।",
+    warn_plank_hips_high_inst: "कमर को सीधी रेखा में लाएं।",
+
+    warn_situp_higher: "पूरा ऊपर आएं!",
+    warn_situp_higher_inst: "छाती को घुटनों तक पूरा ऊपर लाएं।",
+
+    warn_crunch_higher: "कंधों को और ऊपर उठाएं!",
+    warn_crunch_higher_inst: "पेट को कसकर कंधों को ऊपर उठाएं।",
+
+    warn_leg_raise_straight: "पैरों को सीधा रखें!",
+    warn_leg_raise_straight_inst: "पैर उठाते समय घुटने न मोड़ें।",
+    warn_leg_raise_higher: "पैरों को और ऊपर उठाएं!",
+    warn_leg_raise_higher_inst: "पैरों को 90 डिग्री तक ऊपर लाएं।",
+
+    warn_jack_arms: "हाथों को सिर के ऊपर पूरा ले जाएं!",
+    warn_jack_arms_inst: "सिर के ऊपर दोनों हाथों को स्पर्श करें।",
+    warn_jack_legs: "पैरों को और चौड़ा करें!",
+    warn_jack_legs_inst: "कंधे की चौड़ाई से अधिक पैर फैलाएं।",
+
+    warn_climber_spine: "प्लांक स्थिति में शरीर सीधा रखें!",
+    warn_climber_spine_inst: "घुटने आगे लाते समय कमर ऊपर न उठाएं।",
+    warn_climber_drive: "घुटने को छाती के पास लाएं!",
+    warn_climber_drive_inst: "घुटने को तेजी से कोहनी की ओर खींचें।",
+
+    warn_burpee_sequence: "पूरा बर्पी अनुक्रम पूरा करें!",
+    warn_burpee_sequence_inst: "नीचे जाकर प्लांक करें और कूदकर सीधे खड़े हों।",
 
     // End Task Modal
     end_task_title: "कार्य समाप्त करें",
@@ -281,24 +449,23 @@ export const TRANSLATIONS = {
 
     // Numbers for Voice Coach
     num_0: "शून्य", num_1: "एक", num_2: "दो", num_3: "तीन", num_4: "चार",
-    num_5: "पांच", num_6: "छह", num_7: "सात", num_8: "आठ", num_9: "नौ", num_10: "दस",
+    num_5: "पाच", num_6: "छह", num_7: "सात", num_8: "आठ", num_9: "नौ", num_10: "दस",
     num_11: "ग्यारह", num_12: "बारह", num_13: "तेरह", num_14: "चौदह", num_15: "पंद्रह"
   }
 };
 
 export const LanguageProvider = ({ children }) => {
   const [language, setLanguage] = useState(() => {
-    return localStorage.getItem('fittrack_lang') || 'en';
+    return localStorage.getItem('fittrack_language') || 'en';
   });
 
   const changeLanguage = (lang) => {
-    if (TRANSLATIONS[lang]) {
-      setLanguage(lang);
-      localStorage.setItem('fittrack_lang', lang);
-    }
+    setLanguage(lang);
+    localStorage.setItem('fittrack_language', lang);
   };
 
   const t = (key) => {
+    if (!key) return '';
     return TRANSLATIONS[language]?.[key] || TRANSLATIONS['en']?.[key] || key;
   };
 
@@ -312,7 +479,12 @@ export const LanguageProvider = ({ children }) => {
 export const useLanguage = () => {
   const context = useContext(LanguageContext);
   if (!context) {
-    throw new Error('useLanguage must be used within a LanguageProvider');
+    const lang = localStorage.getItem('fittrack_language') || 'en';
+    return {
+      language: lang,
+      changeLanguage: (l) => localStorage.setItem('fittrack_language', l),
+      t: (key) => TRANSLATIONS[lang]?.[key] || TRANSLATIONS['en']?.[key] || key || ''
+    };
   }
   return context;
 };

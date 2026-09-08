@@ -1,15 +1,18 @@
 import React from 'react';
-import { X, ArrowRight, CheckCircle2, AlertTriangle, Wind, Target, Dumbbell } from 'lucide-react';
+import { X, CheckCircle2, AlertTriangle, Wind, Target, Dumbbell, Sparkles } from 'lucide-react';
 import { EXERCISE_GUIDES } from '../utils/exerciseData';
-import { HumanoidFigure } from './HumanoidFigure';
+import { Exercise3DGuide } from './3d/Exercise3DGuide';
+import { useLanguage } from '../utils/i18n';
 
 export const Exercise3DGuideModal = ({ exerciseName, isOpen, onClose }) => {
+  const { t } = useLanguage();
+
   if (!isOpen || !exerciseName) return null;
 
   const data = EXERCISE_GUIDES[exerciseName] || EXERCISE_GUIDES["Squat"];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md overflow-y-auto">
       <div className="relative w-full max-w-5xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden p-6 my-8">
         
         {/* Header */}
@@ -17,11 +20,12 @@ export const Exercise3DGuideModal = ({ exerciseName, isOpen, onClose }) => {
           <div>
             <div className="flex items-center gap-3">
               <h2 className="text-2xl font-extrabold text-white">{data.name}</h2>
-              <span className="text-xs font-extrabold bg-cyan-950 text-cyan-400 border border-cyan-800 px-3 py-1 rounded-full">
-                3D Anatomical Guide
+              <span className="text-xs font-extrabold bg-cyan-950 text-cyan-400 border border-cyan-800 px-3 py-1 rounded-full flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+                <span>3D Interactive Anatomical Guide</span>
               </span>
             </div>
-            <p className="text-xs text-slate-400 mt-1">Multi-angle movement breakdown & posture validation</p>
+            <p className="text-xs text-slate-400 mt-1">Multi-angle skeletal animation, timeline controls & posture validation</p>
           </div>
           <button
             onClick={onClose}
@@ -31,73 +35,9 @@ export const Exercise3DGuideModal = ({ exerciseName, isOpen, onClose }) => {
           </button>
         </div>
 
-        {/* 3D Panel Container (Rounded Light/White panel per spec) */}
-        <div className="bg-slate-100 dark:bg-slate-800/90 rounded-2xl p-5 mb-6 text-slate-900 dark:text-slate-100 shadow-inner">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-bold tracking-wider uppercase text-cyan-600 dark:text-cyan-400">
-              Kinematic Posture Sequence
-            </h3>
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Interactive R3F 3D Render
-            </span>
-          </div>
-
-          {/* 3 Figures Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Figure 1 - START */}
-            <div className="bg-white dark:bg-slate-900/80 rounded-xl p-3.5 border border-slate-200 dark:border-slate-700 flex flex-col justify-between">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-extrabold text-cyan-600 dark:text-cyan-400 uppercase tracking-wide">
-                  {data.figures.fig1.label}
-                </span>
-                <span className="text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-bold px-2 py-0.5 rounded">
-                  START
-                </span>
-              </div>
-              <HumanoidFigure exerciseName={exerciseName} poseStep={1} />
-              <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-3 text-center">
-                {data.figures.fig1.desc}
-              </p>
-            </div>
-
-            {/* Figure 2 - MIDDLE */}
-            <div className="bg-white dark:bg-slate-900/80 rounded-xl p-3.5 border border-cyan-500/50 shadow-md flex flex-col justify-between relative">
-              <div className="hidden md:block absolute -left-3 top-1/2 -translate-y-1/2 z-10 bg-cyan-500 text-white rounded-full p-1 shadow">
-                <ArrowRight className="w-4 h-4" />
-              </div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-extrabold text-cyan-500 uppercase tracking-wide">
-                  {data.figures.fig2.label}
-                </span>
-                <span className="text-[10px] bg-cyan-500 text-white font-extrabold px-2 py-0.5 rounded">
-                  PEAK ROM
-                </span>
-              </div>
-              <HumanoidFigure exerciseName={exerciseName} poseStep={2} />
-              <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-3 text-center">
-                {data.figures.fig2.desc}
-              </p>
-            </div>
-
-            {/* Figure 3 - END */}
-            <div className="bg-white dark:bg-slate-900/80 rounded-xl p-3.5 border border-slate-200 dark:border-slate-700 flex flex-col justify-between relative">
-              <div className="hidden md:block absolute -left-3 top-1/2 -translate-y-1/2 z-10 bg-cyan-500 text-white rounded-full p-1 shadow">
-                <ArrowRight className="w-4 h-4" />
-              </div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-extrabold text-cyan-600 dark:text-cyan-400 uppercase tracking-wide">
-                  {data.figures.fig3.label}
-                </span>
-                <span className="text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-bold px-2 py-0.5 rounded">
-                  RETURN
-                </span>
-              </div>
-              <HumanoidFigure exerciseName={exerciseName} poseStep={3} />
-              <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-3 text-center">
-                {data.figures.fig3.desc}
-              </p>
-            </div>
-          </div>
+        {/* Interactive R3F 3D Guide Viewport & Controls */}
+        <div className="mb-6">
+          <Exercise3DGuide exerciseName={exerciseName} />
         </div>
 
         {/* Anatomical Details Grid */}
@@ -113,6 +53,7 @@ export const Exercise3DGuideModal = ({ exerciseName, isOpen, onClose }) => {
             <p className="text-xs text-slate-300">
               <strong className="text-slate-100">Equipment:</strong> {data.equipment}
             </p>
+
             <div className="flex items-center gap-2 text-cyan-400 font-bold text-sm pt-2">
               <Wind className="w-4 h-4" />
               <span>Breathing Instruction</span>
@@ -123,7 +64,7 @@ export const Exercise3DGuideModal = ({ exerciseName, isOpen, onClose }) => {
           <div className="bg-slate-800/60 p-4 rounded-xl border border-slate-700/60 space-y-3">
             <div className="flex items-center gap-2 text-emerald-400 font-bold text-sm">
               <CheckCircle2 className="w-4 h-4" />
-              <span>Correct Posture</span>
+              <span>Correct Posture Checkpoints</span>
             </div>
             <p className="text-xs text-slate-300">{data.correctPosture}</p>
 
@@ -145,7 +86,7 @@ export const Exercise3DGuideModal = ({ exerciseName, isOpen, onClose }) => {
             onClick={onClose}
             className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-bold text-sm shadow-lg shadow-cyan-600/20 transition"
           >
-            Got It, Ready to Work Out
+            Got It, Start Camera Workout
           </button>
         </div>
       </div>

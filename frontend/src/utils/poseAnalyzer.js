@@ -1,7 +1,7 @@
 /**
  * FitTrack AI - Pose Landmark & Exercise State Machine Analyzer
  * Computes REAL joint angles, dynamic landmark confidence, robust state machines,
- * hysteresis, EMA smoothing, and form rules for all 15 exercises.
+ * hysteresis, EMA smoothing, and form rules for ALL 15 exercises.
  */
 
 // MediaPipe 33 Landmark Index Mapping
@@ -39,6 +39,27 @@ export const LANDMARKS = {
   RIGHT_HEEL: 30,
   LEFT_FOOT_INDEX: 31,
   RIGHT_FOOT_INDEX: 32,
+};
+
+/**
+ * Exercise Configurable Biomechanical Thresholds
+ */
+export const EXERCISE_THRESHOLDS = {
+  squat: { minKneeAngle: 115, standingKneeAngle: 148, minHipAngle: 60 },
+  pushup: { minElbowAngle: 115, standingElbowAngle: 142, minSpineAngle: 140, maxSpineAngle: 210 },
+  lunge: { minKneeAngle: 115, standingKneeAngle: 145, minTorsoAngle: 125 },
+  bicepCurl: { minElbowAngle: 85, standingElbowAngle: 135, maxTorsoElbow: 40 },
+  hammerCurl: { minElbowAngle: 85, standingElbowAngle: 135, maxTorsoElbow: 40 },
+  shoulderPress: { minElbowAngle: 145, bottomElbowAngle: 110, maxArmAsymmetry: 25 },
+  lateralRaise: { minAbduction: 70, maxAbduction: 110, bottomAbduction: 35 },
+  tricepDip: { minElbowAngle: 115, standingElbowAngle: 145 },
+  plank: { minAlignment: 145, maxAlignment: 200 },
+  situp: { minTrunkAngle: 95, standingTrunkAngle: 135 },
+  crunch: { minTrunkAngle: 110, standingTrunkAngle: 140 },
+  legRaise: { minLegAngle: 120, standingLegAngle: 150, minKneeStraight: 135 },
+  jumpingJack: { minArmSpread: 80, legSpreadDist: 0.15 },
+  mountainClimber: { maxKneeHipDist: 0.22, minPlankAlignment: 135 },
+  burpee: { maxPlankHeightDiff: 0.22, minStandHeightDiff: 0.28 }
 };
 
 /**
@@ -285,7 +306,7 @@ function formatPositionResult(isReady, messageKey, now) {
 }
 
 /**
- * Exercise State Machine & Form Analyzer for 15 Exercises
+ * Master Pose Analyzer Dispatcher
  */
 export function analyzePose(landmarks, exerciseName, state = {}) {
   const confidence = calculateLandmarkConfidence(landmarks, exerciseName);
@@ -357,7 +378,7 @@ export function analyzePose(landmarks, exerciseName, state = {}) {
   }
 
   const repCompleted = !!result.repIncremented;
-  const repValid = !!result.isFormCorrect;
+  const repValid = !!result.isFormCorrect && !result.newState?.repHadFormError;
   const validRepIncremented = repCompleted && repValid;
   const warnKey = result.warningKey !== "correct_form" ? result.warningKey : null;
 
@@ -389,11 +410,15 @@ export function analyzePose(landmarks, exerciseName, state = {}) {
   };
 }
 
-function isMinRepDurationPassed(state, minMs = 800) {
+function isMinRepDurationPassed(state, minMs = 700) {
   const now = Date.now();
   if (!state.lastRepTime) return true;
   return (now - state.lastRepTime) >= minMs;
 }
+
+// ==========================================
+// ALL 15 EXERCISE BIOMECHANICAL ANALYZERS
+// ==========================================
 
 // 1. SQUAT
 function analyzeSquat(lm, state) {
@@ -402,28 +427,32 @@ function analyzeSquat(lm, state) {
   const smoothedKnee = smoothAngle(state.lastAngle, rawKnee);
   const hipAngle = calculateAngle(leg.shoulder, leg.hip, leg.knee);
 
-  let formScore = 96;
+  let formScore = 100;
   let warningKey = "";
   let isCorrect = true;
+  const errors = [];
 
-  if (smoothedKnee < 65) {
+  if (smoothedKnee < 60) {
     warningKey = "warn_squat_deep";
-    formScore -= 15;
+    errors.push("KNEE_STRAIN_TOO_DEEP");
+    formScore -= 18;
     isCorrect = false;
   }
-  if (hipAngle < 55) {
+  if (hipAngle < EXERCISE_THRESHOLDS.squat.minHipAngle) {
     warningKey = "warn_squat_back";
-    formScore -= 20;
+    errors.push("FORWARD_LEAN");
+    formScore -= 22;
     isCorrect = false;
   }
 
   let stage = state.stage || "START";
   let repCounted = false;
+  let repHadFormError = state.repHadFormError || false;
   const now = Date.now();
 
-  if (smoothedKnee < 130) {
+  if (smoothedKnee < EXERCISE_THRESHOLDS.squat.minKneeAngle) {
     stage = "PEAK_ROM";
-  } else if (smoothedKnee > 148) {
+  } else if (smoothedKnee > EXERCISE_THRESHOLDS.squat.standingKneeAngle) {
     if (stage === "PEAK_ROM" || stage === "RETURNING") {
       if (isMinRepDurationPassed(state)) {
         repCounted = true;
@@ -432,21 +461,31 @@ function analyzeSquat(lm, state) {
     } else {
       stage = "START";
     }
-  } else if (smoothedKnee >= 130 && smoothedKnee <= 148) {
+  } else if (smoothedKnee >= EXERCISE_THRESHOLDS.squat.minKneeAngle && smoothedKnee <= EXERCISE_THRESHOLDS.squat.standingKneeAngle) {
     if (stage === "START") stage = "MOVING";
     else if (stage === "PEAK_ROM") stage = "RETURNING";
+  }
+
+  if (stage !== "START" && !isCorrect) {
+    repHadFormError = true;
+  }
+  if (repCounted) {
+    repHadFormError = false;
   }
 
   return {
     newState: {
       stage,
       lastAngle: smoothedKnee,
-      lastRepTime: repCounted ? now : (state.lastRepTime || 0)
+      lastRepTime: repCounted ? now : (state.lastRepTime || 0),
+      repHadFormError
     },
+    angles: { knee: smoothedKnee, hip: hipAngle },
+    errors,
     repIncremented: repCounted,
-    formScore: Math.max(50, formScore),
+    formScore: Math.max(30, formScore),
     statusLabel: isCorrect ? (stage === "PEAK_ROM" ? "correct_form" : "exercise_active") : "incorrect_form",
-    warningKey: warningKey || (stage === "PEAK_ROM" ? "correct_form" : "correct_form"),
+    warningKey: warningKey || "correct_form",
     isFormCorrect: isCorrect
   };
 }
@@ -462,71 +501,31 @@ function analyzePushup(lm, state) {
   const ankle = lm[LANDMARKS.LEFT_ANKLE] || lm[LANDMARKS.RIGHT_ANKLE];
   const bodyAlignment = calculateAngle(shoulder, hip, ankle);
 
-  let formScore = 94;
+  let formScore = 100;
   let warningKey = "";
   let isCorrect = true;
+  const errors = [];
 
-  if (bodyAlignment < 140 || bodyAlignment > 210) {
+  if (bodyAlignment < EXERCISE_THRESHOLDS.pushup.minSpineAngle) {
     warningKey = "warn_pushup_spine";
+    errors.push("SPINE_SAG");
     formScore -= 25;
     isCorrect = false;
-  }
-
-  let stage = state.stage || "START";
-  let repCounted = false;
-  const now = Date.now();
-
-  if (smoothedElbow < 115) {
-    stage = "PEAK_ROM";
-  } else if (smoothedElbow > 142) {
-    if (stage === "PEAK_ROM" || stage === "RETURNING") {
-      if (isMinRepDurationPassed(state)) {
-        repCounted = true;
-        stage = "START";
-      }
-    } else {
-      stage = "START";
-    }
-  }
-
-  return {
-    newState: {
-      stage,
-      lastAngle: smoothedElbow,
-      lastRepTime: repCounted ? now : (state.lastRepTime || 0)
-    },
-    repIncremented: repCounted,
-    formScore: Math.max(40, formScore),
-    statusLabel: isCorrect ? "correct_form" : "incorrect_form",
-    warningKey: warningKey || "correct_form",
-    isFormCorrect: isCorrect
-  };
-}
-
-// 3. BICEP CURL
-function analyzeBicepCurl(lm, state) {
-  const arm = getBestArmLandmarks(lm);
-  const rawElbow = calculateAngle(arm.shoulder, arm.elbow, arm.wrist);
-  const smoothedElbow = smoothAngle(state.lastAngle, rawElbow);
-  const torsoElbow = calculateAngle(arm.shoulder, arm.elbow, arm.hip);
-
-  let formScore = 95;
-  let warningKey = "";
-  let isCorrect = true;
-
-  if (torsoElbow > 45) {
-    warningKey = "warn_bicep_elbow";
+  } else if (bodyAlignment > EXERCISE_THRESHOLDS.pushup.maxSpineAngle) {
+    warningKey = "warn_pushup_hips_high";
+    errors.push("HIPS_TOO_HIGH");
     formScore -= 20;
     isCorrect = false;
   }
 
   let stage = state.stage || "START";
   let repCounted = false;
+  let repHadFormError = state.repHadFormError || false;
   const now = Date.now();
 
-  if (smoothedElbow < 85) {
+  if (smoothedElbow < EXERCISE_THRESHOLDS.pushup.minElbowAngle) {
     stage = "PEAK_ROM";
-  } else if (smoothedElbow > 135) {
+  } else if (smoothedElbow > EXERCISE_THRESHOLDS.pushup.standingElbowAngle) {
     if (stage === "PEAK_ROM" || stage === "RETURNING") {
       if (isMinRepDurationPassed(state)) {
         repCounted = true;
@@ -537,117 +536,57 @@ function analyzeBicepCurl(lm, state) {
     }
   }
 
+  if (stage !== "START" && !isCorrect) {
+    repHadFormError = true;
+  }
+  if (repCounted) {
+    repHadFormError = false;
+  }
+
   return {
     newState: {
       stage,
       lastAngle: smoothedElbow,
-      lastRepTime: repCounted ? now : (state.lastRepTime || 0)
+      lastRepTime: repCounted ? now : (state.lastRepTime || 0),
+      repHadFormError
     },
+    angles: { elbow: smoothedElbow, spine: bodyAlignment },
+    errors,
     repIncremented: repCounted,
-    formScore: Math.max(50, formScore),
+    formScore: Math.max(30, formScore),
     statusLabel: isCorrect ? "correct_form" : "incorrect_form",
     warningKey: warningKey || "correct_form",
     isFormCorrect: isCorrect
   };
 }
 
-// 4. HAMMER CURL
-function analyzeHammerCurl(lm, state) {
-  const arm = getBestArmLandmarks(lm);
-  const rawElbow = calculateAngle(arm.shoulder, arm.elbow, arm.wrist);
-  const smoothedElbow = smoothAngle(state.lastAngle, rawElbow);
+// 3. LUNGE
+function analyzeLunge(lm, state) {
+  const leg = getBestLegLandmarks(lm);
+  const rawKnee = calculateAngle(leg.hip, leg.knee, leg.ankle);
+  const smoothedKnee = smoothAngle(state.lastAngle, rawKnee);
+  const torsoAngle = calculateAngle(leg.shoulder, leg.hip, leg.knee);
 
-  let stage = state.stage || "START";
-  let repCounted = false;
-  const now = Date.now();
-
-  if (smoothedElbow < 85) {
-    stage = "PEAK_ROM";
-  } else if (smoothedElbow > 135) {
-    if (stage === "PEAK_ROM" || stage === "RETURNING") {
-      if (isMinRepDurationPassed(state)) {
-        repCounted = true;
-        stage = "START";
-      }
-    } else {
-      stage = "START";
-    }
-  }
-
-  return {
-    newState: {
-      stage,
-      lastAngle: smoothedElbow,
-      lastRepTime: repCounted ? now : (state.lastRepTime || 0)
-    },
-    repIncremented: repCounted,
-    formScore: 94,
-    statusLabel: "correct_form",
-    warningKey: "correct_form",
-    isFormCorrect: true
-  };
-}
-
-// 5. SHOULDER PRESS
-function analyzeShoulderPress(lm, state) {
-  const arm = getBestArmLandmarks(lm);
-  const rawElbow = calculateAngle(arm.shoulder, arm.elbow, arm.wrist);
-  const smoothedElbow = smoothAngle(state.lastAngle, rawElbow);
-
-  let stage = state.stage || "START";
-  let repCounted = false;
-  const now = Date.now();
-
-  if (smoothedElbow > 145) {
-    stage = "PEAK_ROM";
-  } else if (smoothedElbow < 110) {
-    if (stage === "PEAK_ROM" || stage === "RETURNING") {
-      if (isMinRepDurationPassed(state)) {
-        repCounted = true;
-        stage = "START";
-      }
-    } else {
-      stage = "START";
-    }
-  }
-
-  return {
-    newState: {
-      stage,
-      lastAngle: smoothedElbow,
-      lastRepTime: repCounted ? now : (state.lastRepTime || 0)
-    },
-    repIncremented: repCounted,
-    formScore: 92,
-    statusLabel: "correct_form",
-    warningKey: "correct_form",
-    isFormCorrect: true
-  };
-}
-
-// 6. LATERAL RAISE
-function analyzeLateralRaise(lm, state) {
-  const arm = getBestArmLandmarks(lm);
-  const rawAbduction = calculateAngle(arm.hip, arm.shoulder, arm.elbow);
-  const smoothedAbduction = smoothAngle(state.lastAngle, rawAbduction);
-
-  let formScore = 93;
+  let formScore = 100;
   let warningKey = "";
   let isCorrect = true;
+  const errors = [];
 
-  if (smoothedAbduction > 115) {
-    warningKey = "warn_lateral_height";
-    formScore -= 15;
+  if (torsoAngle < EXERCISE_THRESHOLDS.lunge.minTorsoAngle) {
+    warningKey = "warn_lunge_torso";
+    errors.push("TORSO_FORWARD_LEAN");
+    formScore -= 20;
     isCorrect = false;
   }
 
   let stage = state.stage || "START";
   let repCounted = false;
+  let repHadFormError = state.repHadFormError || false;
   const now = Date.now();
 
-  if (smoothedAbduction > 65) {
+  if (smoothedKnee < EXERCISE_THRESHOLDS.lunge.minKneeAngle) {
     stage = "PEAK_ROM";
-  } else if (smoothedAbduction < 35) {
+  } else if (smoothedKnee > EXERCISE_THRESHOLDS.lunge.standingKneeAngle) {
     if (stage === "PEAK_ROM" || stage === "RETURNING") {
       if (isMinRepDurationPassed(state)) {
         repCounted = true;
@@ -658,54 +597,281 @@ function analyzeLateralRaise(lm, state) {
     }
   }
 
-  return {
-    newState: {
-      stage,
-      lastAngle: smoothedAbduction,
-      lastRepTime: repCounted ? now : (state.lastRepTime || 0)
-    },
-    repIncremented: repCounted,
-    formScore,
-    statusLabel: isCorrect ? "correct_form" : "incorrect_form",
-    warningKey: warningKey || "correct_form",
-    isFormCorrect: isCorrect
-  };
-}
-
-// 7. LUNGE
-function analyzeLunge(lm, state) {
-  const leg = getBestLegLandmarks(lm);
-  const rawKnee = calculateAngle(leg.hip, leg.knee, leg.ankle);
-  const smoothedKnee = smoothAngle(state.lastAngle, rawKnee);
-
-  let stage = state.stage || "START";
-  let repCounted = false;
-  const now = Date.now();
-
-  if (smoothedKnee < 125) {
-    stage = "PEAK_ROM";
-  } else if (smoothedKnee > 145) {
-    if (stage === "PEAK_ROM" || stage === "RETURNING") {
-      if (isMinRepDurationPassed(state)) {
-        repCounted = true;
-        stage = "START";
-      }
-    } else {
-      stage = "START";
-    }
+  if (stage !== "START" && !isCorrect) {
+    repHadFormError = true;
+  }
+  if (repCounted) {
+    repHadFormError = false;
   }
 
   return {
     newState: {
       stage,
       lastAngle: smoothedKnee,
-      lastRepTime: repCounted ? now : (state.lastRepTime || 0)
+      lastRepTime: repCounted ? now : (state.lastRepTime || 0),
+      repHadFormError
     },
+    angles: { knee: smoothedKnee, torso: torsoAngle },
+    errors,
     repIncremented: repCounted,
-    formScore: 92,
-    statusLabel: "correct_form",
-    warningKey: "correct_form",
-    isFormCorrect: true
+    formScore: Math.max(30, formScore),
+    statusLabel: isCorrect ? "correct_form" : "incorrect_form",
+    warningKey: warningKey || "correct_form",
+    isFormCorrect: isCorrect
+  };
+}
+
+// 4. BICEP CURL
+function analyzeBicepCurl(lm, state) {
+  const arm = getBestArmLandmarks(lm);
+  const rawElbow = calculateAngle(arm.shoulder, arm.elbow, arm.wrist);
+  const smoothedElbow = smoothAngle(state.lastAngle, rawElbow);
+  const torsoElbow = calculateAngle(arm.shoulder, arm.elbow, arm.hip);
+
+  let formScore = 100;
+  let warningKey = "";
+  let isCorrect = true;
+  const errors = [];
+
+  if (torsoElbow > EXERCISE_THRESHOLDS.bicepCurl.maxTorsoElbow) {
+    warningKey = "warn_bicep_elbow";
+    errors.push("ELBOW_FLARING");
+    formScore -= 22;
+    isCorrect = false;
+  }
+
+  let stage = state.stage || "START";
+  let repCounted = false;
+  let repHadFormError = state.repHadFormError || false;
+  const now = Date.now();
+
+  if (smoothedElbow < EXERCISE_THRESHOLDS.bicepCurl.minElbowAngle) {
+    stage = "PEAK_ROM";
+  } else if (smoothedElbow > EXERCISE_THRESHOLDS.bicepCurl.standingElbowAngle) {
+    if (stage === "PEAK_ROM" || stage === "RETURNING") {
+      if (isMinRepDurationPassed(state)) {
+        repCounted = true;
+        stage = "START";
+      }
+    } else {
+      stage = "START";
+    }
+  }
+
+  if (stage !== "START" && !isCorrect) {
+    repHadFormError = true;
+  }
+  if (repCounted) {
+    repHadFormError = false;
+  }
+
+  return {
+    newState: {
+      stage,
+      lastAngle: smoothedElbow,
+      lastRepTime: repCounted ? now : (state.lastRepTime || 0),
+      repHadFormError
+    },
+    angles: { elbow: smoothedElbow, torsoElbow },
+    errors,
+    repIncremented: repCounted,
+    formScore: Math.max(30, formScore),
+    statusLabel: isCorrect ? "correct_form" : "incorrect_form",
+    warningKey: warningKey || "correct_form",
+    isFormCorrect: isCorrect
+  };
+}
+
+// 5. HAMMER CURL
+function analyzeHammerCurl(lm, state) {
+  const arm = getBestArmLandmarks(lm);
+  const rawElbow = calculateAngle(arm.shoulder, arm.elbow, arm.wrist);
+  const smoothedElbow = smoothAngle(state.lastAngle, rawElbow);
+  const torsoElbow = calculateAngle(arm.shoulder, arm.elbow, arm.hip);
+
+  let formScore = 100;
+  let warningKey = "";
+  let isCorrect = true;
+  const errors = [];
+
+  if (torsoElbow > EXERCISE_THRESHOLDS.hammerCurl.maxTorsoElbow) {
+    warningKey = "warn_hammer_elbow";
+    errors.push("SHOULDER_SWING");
+    formScore -= 22;
+    isCorrect = false;
+  }
+
+  let stage = state.stage || "START";
+  let repCounted = false;
+  let repHadFormError = state.repHadFormError || false;
+  const now = Date.now();
+
+  if (smoothedElbow < EXERCISE_THRESHOLDS.hammerCurl.minElbowAngle) {
+    stage = "PEAK_ROM";
+  } else if (smoothedElbow > EXERCISE_THRESHOLDS.hammerCurl.standingElbowAngle) {
+    if (stage === "PEAK_ROM" || stage === "RETURNING") {
+      if (isMinRepDurationPassed(state)) {
+        repCounted = true;
+        stage = "START";
+      }
+    } else {
+      stage = "START";
+    }
+  }
+
+  if (stage !== "START" && !isCorrect) {
+    repHadFormError = true;
+  }
+  if (repCounted) {
+    repHadFormError = false;
+  }
+
+  return {
+    newState: {
+      stage,
+      lastAngle: smoothedElbow,
+      lastRepTime: repCounted ? now : (state.lastRepTime || 0),
+      repHadFormError
+    },
+    angles: { elbow: smoothedElbow, torsoElbow },
+    errors,
+    repIncremented: repCounted,
+    formScore: Math.max(30, formScore),
+    statusLabel: isCorrect ? "correct_form" : "incorrect_form",
+    warningKey: warningKey || "correct_form",
+    isFormCorrect: isCorrect
+  };
+}
+
+// 6. SHOULDER PRESS
+function analyzeShoulderPress(lm, state) {
+  const armL = {
+    shoulder: lm[LANDMARKS.LEFT_SHOULDER],
+    elbow: lm[LANDMARKS.LEFT_ELBOW],
+    wrist: lm[LANDMARKS.LEFT_WRIST]
+  };
+  const armR = {
+    shoulder: lm[LANDMARKS.RIGHT_SHOULDER],
+    elbow: lm[LANDMARKS.RIGHT_ELBOW],
+    wrist: lm[LANDMARKS.RIGHT_WRIST]
+  };
+
+  const elbowAngleL = calculateAngle(armL.shoulder, armL.elbow, armL.wrist);
+  const elbowAngleR = calculateAngle(armR.shoulder, armR.elbow, armR.wrist);
+  const avgElbow = smoothAngle(state.lastAngle, Math.round((elbowAngleL + elbowAngleR) / 2));
+  const asymmetry = Math.abs(elbowAngleL - elbowAngleR);
+
+  let formScore = 100;
+  let warningKey = "";
+  let isCorrect = true;
+  const errors = [];
+
+  if (asymmetry > EXERCISE_THRESHOLDS.shoulderPress.maxArmAsymmetry) {
+    warningKey = "warn_shoulder_uneven";
+    errors.push("ARM_UNEVEN_PRESS");
+    formScore -= 20;
+    isCorrect = false;
+  }
+
+  let stage = state.stage || "START";
+  let repCounted = false;
+  let repHadFormError = state.repHadFormError || false;
+  const now = Date.now();
+
+  if (avgElbow > EXERCISE_THRESHOLDS.shoulderPress.minElbowAngle) {
+    stage = "PEAK_ROM";
+  } else if (avgElbow < EXERCISE_THRESHOLDS.shoulderPress.bottomElbowAngle) {
+    if (stage === "PEAK_ROM" || stage === "RETURNING") {
+      if (isMinRepDurationPassed(state)) {
+        repCounted = true;
+        stage = "START";
+      }
+    } else {
+      stage = "START";
+    }
+  }
+
+  if (stage !== "START" && !isCorrect) {
+    repHadFormError = true;
+  }
+  if (repCounted) {
+    repHadFormError = false;
+  }
+
+  return {
+    newState: {
+      stage,
+      lastAngle: avgElbow,
+      lastRepTime: repCounted ? now : (state.lastRepTime || 0),
+      repHadFormError
+    },
+    angles: { elbowLeft: elbowAngleL, elbowRight: elbowAngleR, avgElbow },
+    errors,
+    repIncremented: repCounted,
+    formScore: Math.max(30, formScore),
+    statusLabel: isCorrect ? "correct_form" : "incorrect_form",
+    warningKey: warningKey || "correct_form",
+    isFormCorrect: isCorrect
+  };
+}
+
+// 7. LATERAL RAISE
+function analyzeLateralRaise(lm, state) {
+  const arm = getBestArmLandmarks(lm);
+  const rawAbduction = calculateAngle(arm.hip, arm.shoulder, arm.elbow);
+  const smoothedAbduction = smoothAngle(state.lastAngle, rawAbduction);
+
+  let formScore = 100;
+  let warningKey = "";
+  let isCorrect = true;
+  const errors = [];
+
+  if (smoothedAbduction > EXERCISE_THRESHOLDS.lateralRaise.maxAbduction) {
+    warningKey = "warn_lateral_height";
+    errors.push("RAISED_TOO_HIGH");
+    formScore -= 18;
+    isCorrect = false;
+  }
+
+  let stage = state.stage || "START";
+  let repCounted = false;
+  let repHadFormError = state.repHadFormError || false;
+  const now = Date.now();
+
+  if (smoothedAbduction > EXERCISE_THRESHOLDS.lateralRaise.minAbduction) {
+    stage = "PEAK_ROM";
+  } else if (smoothedAbduction < EXERCISE_THRESHOLDS.lateralRaise.bottomAbduction) {
+    if (stage === "PEAK_ROM" || stage === "RETURNING") {
+      if (isMinRepDurationPassed(state)) {
+        repCounted = true;
+        stage = "START";
+      }
+    } else {
+      stage = "START";
+    }
+  }
+
+  if (stage !== "START" && !isCorrect) {
+    repHadFormError = true;
+  }
+  if (repCounted) {
+    repHadFormError = false;
+  }
+
+  return {
+    newState: {
+      stage,
+      lastAngle: smoothedAbduction,
+      lastRepTime: repCounted ? now : (state.lastRepTime || 0),
+      repHadFormError
+    },
+    angles: { abduction: smoothedAbduction },
+    errors,
+    repIncremented: repCounted,
+    formScore: Math.max(30, formScore),
+    statusLabel: isCorrect ? "correct_form" : "incorrect_form",
+    warningKey: warningKey || "correct_form",
+    isFormCorrect: isCorrect
   };
 }
 
@@ -715,13 +881,19 @@ function analyzeTricepDip(lm, state) {
   const rawElbow = calculateAngle(arm.shoulder, arm.elbow, arm.wrist);
   const smoothedElbow = smoothAngle(state.lastAngle, rawElbow);
 
+  let formScore = 100;
+  let warningKey = "";
+  let isCorrect = true;
+  const errors = [];
+
   let stage = state.stage || "START";
   let repCounted = false;
+  let repHadFormError = state.repHadFormError || false;
   const now = Date.now();
 
-  if (smoothedElbow < 115) {
+  if (smoothedElbow < EXERCISE_THRESHOLDS.tricepDip.minElbowAngle) {
     stage = "PEAK_ROM";
-  } else if (smoothedElbow > 145) {
+  } else if (smoothedElbow > EXERCISE_THRESHOLDS.tricepDip.standingElbowAngle) {
     if (stage === "PEAK_ROM" || stage === "RETURNING") {
       if (isMinRepDurationPassed(state)) {
         repCounted = true;
@@ -732,47 +904,67 @@ function analyzeTricepDip(lm, state) {
     }
   }
 
+  if (stage !== "START" && !isCorrect) {
+    repHadFormError = true;
+  }
+  if (repCounted) {
+    repHadFormError = false;
+  }
+
   return {
     newState: {
       stage,
       lastAngle: smoothedElbow,
-      lastRepTime: repCounted ? now : (state.lastRepTime || 0)
+      lastRepTime: repCounted ? now : (state.lastRepTime || 0),
+      repHadFormError
     },
+    angles: { elbow: smoothedElbow },
+    errors,
     repIncremented: repCounted,
-    formScore: 94,
-    statusLabel: "correct_form",
-    warningKey: "correct_form",
-    isFormCorrect: true
+    formScore: Math.max(30, formScore),
+    statusLabel: isCorrect ? "correct_form" : "incorrect_form",
+    warningKey: warningKey || "correct_form",
+    isFormCorrect: isCorrect
   };
 }
 
-// 9. PLANK
+// 9. PLANK (Valid hold timer only ticks when correct form is maintained)
 function analyzePlank(lm, state) {
   const shoulder = lm[LANDMARKS.LEFT_SHOULDER] || lm[LANDMARKS.RIGHT_SHOULDER];
   const hip = lm[LANDMARKS.LEFT_HIP] || lm[LANDMARKS.RIGHT_HIP];
   const ankle = lm[LANDMARKS.LEFT_ANKLE] || lm[LANDMARKS.RIGHT_ANKLE];
 
   const plankAlignment = calculateAngle(shoulder, hip, ankle);
-  let formScore = 95;
+  let formScore = 100;
   let warningKey = "";
   let isCorrect = true;
+  const errors = [];
 
-  if (plankAlignment < 155) {
+  if (plankAlignment < EXERCISE_THRESHOLDS.plank.minAlignment) {
     warningKey = "warn_plank_sagging";
+    errors.push("SPINE_SAG");
     formScore -= 25;
+    isCorrect = false;
+  } else if (plankAlignment > EXERCISE_THRESHOLDS.plank.maxAlignment) {
+    warningKey = "warn_plank_hips_high";
+    errors.push("HIPS_TOO_HIGH");
+    formScore -= 20;
     isCorrect = false;
   }
 
-  const holdTicks = (state.holdTicks || 0) + 1;
+  // Increment valid hold ticks ONLY when form is correct
+  const holdTicks = isCorrect ? (state.holdTicks || 0) + 1 : (state.holdTicks || 0);
   let repCounted = false;
-  if (holdTicks % 25 === 0 && isCorrect) {
+  if (holdTicks > 0 && holdTicks % 25 === 0 && isCorrect) {
     repCounted = true;
   }
 
   return {
-    newState: { stage: "HOLD", holdTicks },
+    newState: { stage: "HOLD", holdTicks, lastAngle: plankAlignment },
+    angles: { spine: plankAlignment },
+    errors,
     repIncremented: repCounted,
-    formScore: Math.max(40, formScore),
+    formScore: Math.max(30, formScore),
     statusLabel: isCorrect ? "correct_form" : "incorrect_form",
     warningKey: warningKey || "correct_form",
     isFormCorrect: isCorrect
@@ -785,13 +977,19 @@ function analyzeSitup(lm, state) {
   const trunkAngle = calculateAngle(leg.shoulder, leg.hip, leg.knee);
   const smoothedTrunk = smoothAngle(state.lastAngle, trunkAngle);
 
+  let formScore = 100;
+  let warningKey = "";
+  let isCorrect = true;
+  const errors = [];
+
   let stage = state.stage || "START";
   let repCounted = false;
+  let repHadFormError = state.repHadFormError || false;
   const now = Date.now();
 
-  if (smoothedTrunk < 95) {
+  if (smoothedTrunk < EXERCISE_THRESHOLDS.situp.minTrunkAngle) {
     stage = "PEAK_ROM";
-  } else if (smoothedTrunk > 135) {
+  } else if (smoothedTrunk > EXERCISE_THRESHOLDS.situp.standingTrunkAngle) {
     if (stage === "PEAK_ROM" || stage === "RETURNING") {
       if (isMinRepDurationPassed(state)) {
         repCounted = true;
@@ -802,17 +1000,27 @@ function analyzeSitup(lm, state) {
     }
   }
 
+  if (stage !== "START" && !isCorrect) {
+    repHadFormError = true;
+  }
+  if (repCounted) {
+    repHadFormError = false;
+  }
+
   return {
     newState: {
       stage,
       lastAngle: smoothedTrunk,
-      lastRepTime: repCounted ? now : (state.lastRepTime || 0)
+      lastRepTime: repCounted ? now : (state.lastRepTime || 0),
+      repHadFormError
     },
+    angles: { trunk: smoothedTrunk },
+    errors,
     repIncremented: repCounted,
-    formScore: 92,
-    statusLabel: "correct_form",
-    warningKey: "correct_form",
-    isFormCorrect: true
+    formScore: Math.max(30, formScore),
+    statusLabel: isCorrect ? "correct_form" : "incorrect_form",
+    warningKey: warningKey || "correct_form",
+    isFormCorrect: isCorrect
   };
 }
 
@@ -822,13 +1030,19 @@ function analyzeCrunch(lm, state) {
   const trunkAngle = calculateAngle(leg.shoulder, leg.hip, leg.knee);
   const smoothedTrunk = smoothAngle(state.lastAngle, trunkAngle);
 
+  let formScore = 100;
+  let warningKey = "";
+  let isCorrect = true;
+  const errors = [];
+
   let stage = state.stage || "START";
   let repCounted = false;
+  let repHadFormError = state.repHadFormError || false;
   const now = Date.now();
 
-  if (smoothedTrunk < 115) {
+  if (smoothedTrunk < EXERCISE_THRESHOLDS.crunch.minTrunkAngle) {
     stage = "PEAK_ROM";
-  } else if (smoothedTrunk > 140) {
+  } else if (smoothedTrunk > EXERCISE_THRESHOLDS.crunch.standingTrunkAngle) {
     if (stage === "PEAK_ROM" || stage === "RETURNING") {
       if (isMinRepDurationPassed(state)) {
         repCounted = true;
@@ -839,17 +1053,27 @@ function analyzeCrunch(lm, state) {
     }
   }
 
+  if (stage !== "START" && !isCorrect) {
+    repHadFormError = true;
+  }
+  if (repCounted) {
+    repHadFormError = false;
+  }
+
   return {
     newState: {
       stage,
       lastAngle: smoothedTrunk,
-      lastRepTime: repCounted ? now : (state.lastRepTime || 0)
+      lastRepTime: repCounted ? now : (state.lastRepTime || 0),
+      repHadFormError
     },
+    angles: { trunk: smoothedTrunk },
+    errors,
     repIncremented: repCounted,
-    formScore: 93,
-    statusLabel: "correct_form",
-    warningKey: "correct_form",
-    isFormCorrect: true
+    formScore: Math.max(30, formScore),
+    statusLabel: isCorrect ? "correct_form" : "incorrect_form",
+    warningKey: warningKey || "correct_form",
+    isFormCorrect: isCorrect
   };
 }
 
@@ -858,14 +1082,28 @@ function analyzeLegRaise(lm, state) {
   const leg = getBestLegLandmarks(lm);
   const legAngle = calculateAngle(leg.shoulder, leg.hip, leg.ankle);
   const smoothedLeg = smoothAngle(state.lastAngle, legAngle);
+  const kneeStraight = calculateAngle(leg.hip, leg.knee, leg.ankle);
+
+  let formScore = 100;
+  let warningKey = "";
+  let isCorrect = true;
+  const errors = [];
+
+  if (kneeStraight < EXERCISE_THRESHOLDS.legRaise.minKneeStraight) {
+    warningKey = "warn_leg_raise_straight";
+    errors.push("KNEES_BENT");
+    formScore -= 20;
+    isCorrect = false;
+  }
 
   let stage = state.stage || "START";
   let repCounted = false;
+  let repHadFormError = state.repHadFormError || false;
   const now = Date.now();
 
-  if (smoothedLeg < 125) {
+  if (smoothedLeg < EXERCISE_THRESHOLDS.legRaise.minLegAngle) {
     stage = "PEAK_ROM";
-  } else if (smoothedLeg > 150) {
+  } else if (smoothedLeg > EXERCISE_THRESHOLDS.legRaise.standingLegAngle) {
     if (stage === "PEAK_ROM" || stage === "RETURNING") {
       if (isMinRepDurationPassed(state)) {
         repCounted = true;
@@ -876,17 +1114,27 @@ function analyzeLegRaise(lm, state) {
     }
   }
 
+  if (stage !== "START" && !isCorrect) {
+    repHadFormError = true;
+  }
+  if (repCounted) {
+    repHadFormError = false;
+  }
+
   return {
     newState: {
       stage,
       lastAngle: smoothedLeg,
-      lastRepTime: repCounted ? now : (state.lastRepTime || 0)
+      lastRepTime: repCounted ? now : (state.lastRepTime || 0),
+      repHadFormError
     },
+    angles: { leg: smoothedLeg, knee: kneeStraight },
+    errors,
     repIncremented: repCounted,
-    formScore: 94,
-    statusLabel: "correct_form",
-    warningKey: "correct_form",
-    isFormCorrect: true
+    formScore: Math.max(30, formScore),
+    statusLabel: isCorrect ? "correct_form" : "incorrect_form",
+    warningKey: warningKey || "correct_form",
+    isFormCorrect: isCorrect
   };
 }
 
@@ -895,17 +1143,27 @@ function analyzeJumpingJack(lm, state) {
   const wristL = lm[LANDMARKS.LEFT_WRIST];
   const wristR = lm[LANDMARKS.RIGHT_WRIST];
   const shoulderL = lm[LANDMARKS.LEFT_SHOULDER];
+  const ankleL = lm[LANDMARKS.LEFT_ANKLE];
+  const ankleR = lm[LANDMARKS.RIGHT_ANKLE];
 
   const handsOverhead = (wristL && shoulderL && wristL.y < shoulderL.y) || (wristR && shoulderL && wristR.y < shoulderL.y);
+  const legSpread = (ankleL && ankleR) ? calculateDistance(ankleL, ankleR) : 0;
+
+  let formScore = 100;
+  let warningKey = "";
+  let isCorrect = true;
+  const errors = [];
+
   let stage = state.stage || "START";
   let repCounted = false;
+  let repHadFormError = state.repHadFormError || false;
   const now = Date.now();
 
-  if (handsOverhead) {
+  if (handsOverhead && legSpread > EXERCISE_THRESHOLDS.jumpingJack.legSpreadDist) {
     stage = "PEAK_ROM";
   } else {
     if (stage === "PEAK_ROM") {
-      if (isMinRepDurationPassed(state, 600)) {
+      if (isMinRepDurationPassed(state, 550)) {
         repCounted = true;
         stage = "START";
       }
@@ -914,16 +1172,27 @@ function analyzeJumpingJack(lm, state) {
     }
   }
 
+  if (stage !== "START" && !isCorrect) {
+    repHadFormError = true;
+  }
+  if (repCounted) {
+    repHadFormError = false;
+  }
+
   return {
     newState: {
       stage,
-      lastRepTime: repCounted ? now : (state.lastRepTime || 0)
+      lastAngle: Math.round(legSpread * 100),
+      lastRepTime: repCounted ? now : (state.lastRepTime || 0),
+      repHadFormError
     },
+    angles: { legSpread: Math.round(legSpread * 100) },
+    errors,
     repIncremented: repCounted,
-    formScore: 95,
-    statusLabel: "correct_form",
-    warningKey: "correct_form",
-    isFormCorrect: true
+    formScore: Math.max(30, formScore),
+    statusLabel: isCorrect ? "correct_form" : "incorrect_form",
+    warningKey: warningKey || "correct_form",
+    isFormCorrect: isCorrect
   };
 }
 
@@ -932,40 +1201,67 @@ function analyzeMountainClimber(lm, state) {
   const hip = lm[LANDMARKS.LEFT_HIP] || lm[LANDMARKS.RIGHT_HIP];
   const kneeL = lm[LANDMARKS.LEFT_KNEE];
   const kneeR = lm[LANDMARKS.RIGHT_KNEE];
+  const shoulder = lm[LANDMARKS.LEFT_SHOULDER] || lm[LANDMARKS.RIGHT_SHOULDER];
+  const ankle = lm[LANDMARKS.LEFT_ANKLE] || lm[LANDMARKS.RIGHT_ANKLE];
 
+  const plankAlignment = calculateAngle(shoulder, hip, ankle);
   const distL = kneeL && hip ? Math.abs(hip.y - kneeL.y) : 1;
   const distR = kneeR && hip ? Math.abs(hip.y - kneeR.y) : 1;
 
+  let formScore = 100;
+  let warningKey = "";
+  let isCorrect = true;
+  const errors = [];
+
+  if (plankAlignment < EXERCISE_THRESHOLDS.mountainClimber.minPlankAlignment) {
+    warningKey = "warn_climber_spine";
+    errors.push("SPINE_ALIGNMENT");
+    formScore -= 20;
+    isCorrect = false;
+  }
+
   let stage = state.stage || "LEFT";
   let repCounted = false;
+  let repHadFormError = state.repHadFormError || false;
   const now = Date.now();
 
-  if (distL < 0.22 && stage === "RIGHT") {
-    if (isMinRepDurationPassed(state, 400)) {
+  if (distL < EXERCISE_THRESHOLDS.mountainClimber.maxKneeHipDist && stage === "RIGHT") {
+    if (isMinRepDurationPassed(state, 350)) {
       repCounted = true;
       stage = "LEFT";
     }
-  } else if (distR < 0.22 && stage === "LEFT") {
-    if (isMinRepDurationPassed(state, 400)) {
+  } else if (distR < EXERCISE_THRESHOLDS.mountainClimber.maxKneeHipDist && stage === "LEFT") {
+    if (isMinRepDurationPassed(state, 350)) {
       repCounted = true;
       stage = "RIGHT";
     }
   }
 
+  if (stage !== "LEFT" && stage !== "RIGHT" && !isCorrect) {
+    repHadFormError = true;
+  }
+  if (repCounted) {
+    repHadFormError = false;
+  }
+
   return {
     newState: {
       stage,
-      lastRepTime: repCounted ? now : (state.lastRepTime || 0)
+      lastAngle: Math.round(distL * 100),
+      lastRepTime: repCounted ? now : (state.lastRepTime || 0),
+      repHadFormError
     },
+    angles: { kneeDist: Math.round(distL * 100), spine: plankAlignment },
+    errors,
     repIncremented: repCounted,
-    formScore: 92,
-    statusLabel: "correct_form",
-    warningKey: "correct_form",
-    isFormCorrect: true
+    formScore: Math.max(30, formScore),
+    statusLabel: isCorrect ? "correct_form" : "incorrect_form",
+    warningKey: warningKey || "correct_form",
+    isFormCorrect: isCorrect
   };
 }
 
-// 15. BURPEE
+// 15. BURPEE (Multi-stage: START -> SQUAT_DOWN -> PLANK -> STAND_JUMP)
 function analyzeBurpee(lm, state) {
   const hip = lm[LANDMARKS.LEFT_HIP] || lm[LANDMARKS.RIGHT_HIP];
   const shoulder = lm[LANDMARKS.LEFT_SHOULDER] || lm[LANDMARKS.RIGHT_SHOULDER];
@@ -973,26 +1269,40 @@ function analyzeBurpee(lm, state) {
   const heightDiff = (shoulder && hip) ? Math.abs(shoulder.y - hip.y) : 0.3;
   let stage = state.stage || "START";
   let repCounted = false;
+  let repHadFormError = state.repHadFormError || false;
   const now = Date.now();
 
-  if (heightDiff < 0.22) {
-    stage = "PEAK_ROM";
-  } else if (stage === "PEAK_ROM" && heightDiff > 0.28) {
-    if (isMinRepDurationPassed(state, 1000)) {
+  let formScore = 100;
+  let warningKey = "";
+  let isCorrect = true;
+  const errors = [];
+
+  if (heightDiff < EXERCISE_THRESHOLDS.burpee.maxPlankHeightDiff) {
+    stage = "PLANK";
+  } else if (stage === "PLANK" && heightDiff > EXERCISE_THRESHOLDS.burpee.minStandHeightDiff) {
+    if (isMinRepDurationPassed(state, 900)) {
       repCounted = true;
       stage = "START";
     }
   }
 
+  if (repCounted) {
+    repHadFormError = false;
+  }
+
   return {
     newState: {
       stage,
-      lastRepTime: repCounted ? now : (state.lastRepTime || 0)
+      lastAngle: Math.round(heightDiff * 100),
+      lastRepTime: repCounted ? now : (state.lastRepTime || 0),
+      repHadFormError
     },
+    angles: { heightDiff: Math.round(heightDiff * 100) },
+    errors,
     repIncremented: repCounted,
-    formScore: 91,
-    statusLabel: "correct_form",
-    warningKey: "correct_form",
-    isFormCorrect: true
+    formScore: Math.max(30, formScore),
+    statusLabel: isCorrect ? "correct_form" : "incorrect_form",
+    warningKey: warningKey || "correct_form",
+    isFormCorrect: isCorrect
   };
 }
