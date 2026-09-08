@@ -1,16 +1,20 @@
 import React, { useState, useRef, Suspense } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, PerspectiveCamera } from '@react-three/drei';
-import { Play, Pause, RotateCcw, Camera, Eye, Sliders } from 'lucide-react';
+import { Play, Pause, RotateCcw, Camera, Eye, Sliders, Video, Layers } from 'lucide-react';
 import { EXERCISE_3D_CONFIG } from '../../utils/exercise3DConfig';
 import { TrainerModel } from './TrainerModel';
 import { ExerciseEnvironment } from './ExerciseEnvironment';
 import { ExerciseEquipment } from './ExerciseEquipment';
 import { ExerciseAngleOverlay } from './ExerciseAngleOverlay';
 import { ThreeErrorBoundary } from './ThreeErrorBoundary';
+import { ExerciseReferenceComparison } from './ExerciseReferenceComparison';
 
 export const Exercise3DGuide = ({ exerciseName }) => {
   const config = EXERCISE_3D_CONFIG[exerciseName] || EXERCISE_3D_CONFIG["Squat"];
+
+  // View Mode: '3d' or 'compare'
+  const [viewMode, setViewMode] = useState('3d');
 
   // Playback & View States (Initial isPlaying = false per testing spec)
   const [isPlaying, setIsPlaying] = useState(false);
@@ -45,8 +49,55 @@ export const Exercise3DGuide = ({ exerciseName }) => {
     }
   };
 
+  if (viewMode === 'compare') {
+    return (
+      <div className="w-full flex flex-col gap-3">
+        {/* Mode Selector Header */}
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5 p-1 bg-slate-900/90 rounded-xl border border-slate-800">
+            <button
+              onClick={() => setViewMode('3d')}
+              className="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition flex items-center gap-1.5"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>3D Guide Only</span>
+            </button>
+            <button
+              onClick={() => setViewMode('compare')}
+              className="px-3 py-1.5 rounded-lg text-xs font-bold bg-purple-600 text-white shadow-md flex items-center gap-1.5"
+            >
+              <Video className="w-3.5 h-3.5" />
+              <span>Compare Reference Video</span>
+            </button>
+          </div>
+        </div>
+
+        <ExerciseReferenceComparison exerciseName={exerciseName} />
+      </div>
+    );
+  }
+
   return (
     <div className="w-full flex flex-col gap-3">
+      {/* Mode Selector Header */}
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-1.5 p-1 bg-slate-900/90 rounded-xl border border-slate-800">
+          <button
+            onClick={() => setViewMode('3d')}
+            className="px-3 py-1.5 rounded-lg text-xs font-bold bg-cyan-600 text-white shadow-md flex items-center gap-1.5"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>3D Guide Only</span>
+          </button>
+          <button
+            onClick={() => setViewMode('compare')}
+            className="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition flex items-center gap-1.5"
+          >
+            <Video className="w-3.5 h-3.5" />
+            <span>Compare Reference Video</span>
+          </button>
+        </div>
+      </div>
       {/* 3D Canvas Viewport */}
       <div className="relative w-full h-80 sm:h-96 bg-slate-950 rounded-2xl overflow-hidden border border-slate-800 shadow-2xl">
         <ThreeErrorBoundary>
