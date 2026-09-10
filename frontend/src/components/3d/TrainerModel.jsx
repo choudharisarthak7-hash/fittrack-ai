@@ -1,8 +1,38 @@
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useRef, useEffect, useState, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useGLTF, useAnimations } from '@react-three/drei';
 import * as THREE from 'three';
 import { EXERCISE_3D_CONFIG, BONE_MAPPING } from '../../utils/exercise3DConfig';
+import { EXERCISE_CARD_DATA } from '../../utils/exerciseData';
+
+// Helper to generate dynamic glowing materials for primary (Red) & secondary (Orange) muscles
+function getMuscleMaterial(regionKey, exerciseName) {
+  const cardData = EXERCISE_CARD_DATA[exerciseName] || EXERCISE_CARD_DATA["Push-up"];
+  const isPrimary = cardData?.primaryRegionKeys?.includes(regionKey);
+  const isSecondary = cardData?.secondaryRegionKeys?.includes(regionKey);
+
+  if (isPrimary) {
+    return new THREE.MeshStandardMaterial({
+      color: '#ef4444',
+      emissive: '#dc2626',
+      emissiveIntensity: 0.9,
+      roughness: 0.2,
+      transparent: true,
+      opacity: 0.85
+    });
+  }
+  if (isSecondary) {
+    return new THREE.MeshStandardMaterial({
+      color: '#f97316',
+      emissive: '#ea580c',
+      emissiveIntensity: 0.7,
+      roughness: 0.3,
+      transparent: true,
+      opacity: 0.75
+    });
+  }
+  return null;
+}
 
 // Calculates biomechanically accurate multi-axis (3-DOF) trajectories & root translations
 function getExerciseAngles(name, smoothT) {
@@ -20,39 +50,34 @@ function getExerciseAngles(name, smoothT) {
   const exName = (name || 'Squat').toLowerCase();
 
   if (exName.includes("squat")) {
-    // Squat: Pelvis drops down & pushes backward (-Z), torso leans forward (+X), knees flex to 90° (+X)
     rootPos = [0, -0.2 - 0.7 * smoothT, -0.25 * smoothT];
     torsoRot = [0.35 * smoothT, 0, 0];
     leftHipRot = [-0.85 * smoothT, 0, -0.12];
     rightHipRot = [-0.85 * smoothT, 0, 0.12];
     leftKneeRot = [1.5 * smoothT, 0, 0];
     rightKneeRot = [1.5 * smoothT, 0, 0];
-    leftArmRot = [1.2 * smoothT, 0, 0]; // arms reach forward for balance
+    leftArmRot = [1.2 * smoothT, 0, 0];
     rightArmRot = [1.2 * smoothT, 0, 0];
   } else if (exName.includes("push-up") || exName.includes("pushup")) {
-    // Push-up: High plank position (torso 90° X), entire body drops as chest approaches floor, elbows flex 90°
     rootPos = [0, -0.75 - 0.3 * smoothT, -0.3];
     torsoRot = [Math.PI / 2, 0, 0];
-    leftArmRot = [0.3, 0, -0.5]; // 45° angle to torso
+    leftArmRot = [0.3, 0, -0.5];
     rightArmRot = [0.3, 0, 0.5];
     leftElbowRot = [1.5 * smoothT, 0, 0];
     rightElbowRot = [1.5 * smoothT, 0, 0];
   } else if (exName.includes("bicep curl")) {
-    // Bicep Curl: Upright standing, elbows pinned to sides (supinated grip), forearms flex to shoulders
     rootPos = [0, -0.2, 0];
     leftArmRot = [0.05, 0, -0.05];
     rightArmRot = [0.05, 0, 0.05];
     leftElbowRot = [2.35 * smoothT, 0, 0];
     rightElbowRot = [2.35 * smoothT, 0, 0];
   } else if (exName.includes("hammer curl")) {
-    // Hammer Curl: Neutral thumbs-up grip orientation (Y-rotation on arms)
     rootPos = [0, -0.2, 0];
     leftArmRot = [0.05, 0.3, -0.05];
     rightArmRot = [0.05, -0.3, 0.05];
     leftElbowRot = [2.35 * smoothT, 0, 0];
     rightElbowRot = [2.35 * smoothT, 0, 0];
   } else if (exName.includes("lunge")) {
-    // Lunge: Step forward, front knee flexes 90°, rear knee lowers near floor, torso upright
     rootPos = [0, -0.2 - 0.55 * smoothT, 0.2 * smoothT];
     leftHipRot = [-0.8 * smoothT, 0, 0];
     leftKneeRot = [1.5 * smoothT, 0, 0];
@@ -60,26 +85,21 @@ function getExerciseAngles(name, smoothT) {
     rightKneeRot = [1.4 * smoothT, 0, 0];
     torsoRot = [0, 0, 0];
   } else if (exName.includes("shoulder press")) {
-    // SHOULDER PRESS:
-    // START (smoothT = 0): Hands beside shoulders (Z = -0.5), elbows flexed 150° (2.6 rads), forearms vertical
-    // PRESS UP: Upper arms drive vertically up (+X from 0.3 to 2.8 rads), elbows extend from 2.6 to 0.1 rads straight overhead
     rootPos = [0, -0.2, 0];
-    const armX = 0.3 + 2.5 * smoothT; // 0.3 rads (down/forward) -> 2.8 rads (straight overhead high V)
-    const armZ = -0.5 + 0.35 * smoothT; // -0.5 rads (beside shoulder) -> -0.15 rads (overhead high V)
+    const armX = 0.3 + 2.5 * smoothT;
+    const armZ = -0.5 + 0.35 * smoothT;
     leftArmRot = [armX, 0, armZ];
     rightArmRot = [armX, 0, -armZ];
-    const elbowFlex = 2.6 * (1 - smoothT) + 0.1; // 2.6 rads (bent up at shoulder) -> 0.1 rads (extended straight overhead)
+    const elbowFlex = 2.6 * (1 - smoothT) + 0.1;
     leftElbowRot = [elbowFlex, 0, 0];
     rightElbowRot = [elbowFlex, 0, 0];
   } else if (exName.includes("lateral raise")) {
-    // Lateral Raise: Arms abduct SIDEWAYS (-Z rotation) to 90° T-Pose at shoulder height
     rootPos = [0, -0.2, 0];
     leftArmRot = [0, 0, -1.55 * smoothT];
     rightArmRot = [0, 0, 1.55 * smoothT];
     leftElbowRot = [0.1, 0, 0];
     rightElbowRot = [0.1, 0, 0];
   } else if (exName.includes("tricep dip")) {
-    // Tricep Dip: Bench support position, body lowers down, elbows flex to 90° behind body (-X)
     rootPos = [0, -0.3 - 0.55 * smoothT, 0.2];
     torsoRot = [-0.1, 0, 0];
     leftArmRot = [-0.6, 0, -0.1];
@@ -87,7 +107,6 @@ function getExerciseAngles(name, smoothT) {
     leftElbowRot = [1.45 * smoothT, 0, 0];
     rightElbowRot = [1.45 * smoothT, 0, 0];
   } else if (exName.includes("plank")) {
-    // Plank: Rigid horizontal hold (shoulder-hip-ankle 180°), elbows flexed on mat, subtle breathing
     rootPos = [0, -0.85 + 0.02 * Math.sin(smoothT * Math.PI * 2), -0.2];
     torsoRot = [Math.PI / 2, 0, 0];
     leftArmRot = [0.5, 0, 0];
@@ -95,7 +114,6 @@ function getExerciseAngles(name, smoothT) {
     leftElbowRot = [1.5, 0, 0];
     rightElbowRot = [1.5, 0, 0];
   } else if (exName.includes("sit-up") || exName.includes("situp")) {
-    // Sit-up: Lying flat on back -> Full trunk flexion lifting torso up to knees (< 90°)
     rootPos = [0, -0.7 + 0.3 * smoothT, 0.3 * (1 - smoothT)];
     torsoRot = [Math.PI / 2 * (1 - smoothT) + 0.1, 0, 0];
     leftHipRot = [-1.2, 0, -0.2];
@@ -105,7 +123,6 @@ function getExerciseAngles(name, smoothT) {
     leftArmRot = [1.5, 0, -0.5];
     rightArmRot = [1.5, 0, 0.5];
   } else if (exName.includes("crunch")) {
-    // Crunch: Lying flat on back -> Upper torso / shoulder blades curl off floor only (distinct from sit-up)
     rootPos = [0, -0.7 + 0.12 * smoothT, 0];
     torsoRot = [Math.PI / 2 - 0.5 * smoothT, 0, 0];
     leftHipRot = [-1.2, 0, -0.2];
@@ -113,7 +130,6 @@ function getExerciseAngles(name, smoothT) {
     leftKneeRot = [1.3, 0, 0];
     rightKneeRot = [1.3, 0, 0];
   } else if (exName.includes("leg raise")) {
-    // Leg Raise: Lying flat on back -> Straight legs raise from horizontal to 90° vertical
     rootPos = [0, -0.75, 0];
     torsoRot = [Math.PI / 2, 0, 0];
     leftHipRot = [-1.57 * smoothT, 0, 0];
@@ -121,14 +137,12 @@ function getExerciseAngles(name, smoothT) {
     leftKneeRot = [0.05, 0, 0];
     rightKneeRot = [0.05, 0, 0];
   } else if (exName.includes("jumping jack") || exName.includes("jack")) {
-    // Jumping Jack: Feet together + arms down -> Feet wide spread + arms swing overhead
     rootPos = [0, -0.2 + 0.18 * smoothT, 0];
     leftArmRot = [0, 0, -2.8 * smoothT];
     rightArmRot = [0, 0, 2.8 * smoothT];
     leftHipRot = [0, 0, -0.38 * smoothT];
     rightHipRot = [0, 0, 0.38 * smoothT];
   } else if (exName.includes("mountain climber")) {
-    // Mountain Climber: High plank position -> Rapid alternating knee drives toward chest
     rootPos = [0, -0.85, 0];
     torsoRot = [Math.PI / 2, 0, 0];
     leftKneeRot = [0.1 + 1.5 * smoothT, 0, 0];
@@ -136,7 +150,6 @@ function getExerciseAngles(name, smoothT) {
     rightKneeRot = [0.1 + 1.5 * (1 - smoothT), 0, 0];
     rightHipRot = [-0.9 * (1 - smoothT), 0, 0];
   } else if (exName.includes("burpee")) {
-    // Burpee: 8-Stage full sequence (Stand -> Drop to squat -> Kick legs back to plank -> Push-up -> Kick legs in -> Squat -> Jump up)
     if (smoothT < 0.2) {
       const p = smoothT / 0.2;
       rootPos = [0, -0.2 - 0.6 * p, 0];
@@ -180,7 +193,7 @@ function getExerciseAngles(name, smoothT) {
   };
 }
 
-// Procedural Rigged Humanoid Model Fallback (60 FPS multi-axis 3-DOF engine)
+// Procedural Rigged Humanoid Model with Synchronized 3D Muscle Highlight Overlays
 function ProceduralHumanoidModel({ exerciseName, isPlaying, speed = 1.0, progress, poseStep, onProgressUpdate }) {
   const bodyGroupRef = useRef();
   const leftArmRef = useRef();
@@ -199,9 +212,20 @@ function ProceduralHumanoidModel({ exerciseName, isPlaying, speed = 1.0, progres
   const isDumbbellExercise = exNameLower.includes("press") || exNameLower.includes("bicep") || exNameLower.includes("hammer") || exNameLower.includes("lateral") || exNameLower.includes("lunge");
   const isHammer = exNameLower.includes("hammer");
 
+  // Dynamic Muscle Highlight Materials attached directly to model limbs
+  const chestMat = useMemo(() => getMuscleMaterial('chest', exerciseName), [exerciseName]);
+  const absMat = useMemo(() => getMuscleMaterial('abs', exerciseName) || getMuscleMaterial('lowerAbs', exerciseName), [exerciseName]);
+  const deltoidsMat = useMemo(() => getMuscleMaterial('deltoids', exerciseName), [exerciseName]);
+  const bicepsMat = useMemo(() => getMuscleMaterial('biceps', exerciseName), [exerciseName]);
+  const tricepsMat = useMemo(() => getMuscleMaterial('triceps', exerciseName), [exerciseName]);
+  const forearmsMat = useMemo(() => getMuscleMaterial('forearms', exerciseName) || getMuscleMaterial('brachialis', exerciseName), [exerciseName]);
+  const quadsMat = useMemo(() => getMuscleMaterial('quads', exerciseName), [exerciseName]);
+  const glutesMat = useMemo(() => getMuscleMaterial('glutes', exerciseName), [exerciseName]);
+  const hamstringsMat = useMemo(() => getMuscleMaterial('hamstrings', exerciseName), [exerciseName]);
+
   useFrame((state, delta) => {
     let currentProgress = 0;
-    const DURATION = 2.0; // 2 seconds per rep cycle
+    const DURATION = 2.0;
 
     if (isPlaying) {
       animTime.current += delta * (speed || 1.0);
@@ -211,18 +235,15 @@ function ProceduralHumanoidModel({ exerciseName, isPlaying, speed = 1.0, progres
       animTime.current = currentProgress * DURATION;
     }
 
-    // Smooth sinusoidal movement curve (START -> PEAK ROM -> START)
     const phase = currentProgress <= 0.5 ? (currentProgress / 0.5) : ((1.0 - currentProgress) / 0.5);
-    const smoothT = phase * phase * (3 - 2 * phase); // smoothstep interpolation
+    const smoothT = phase * phase * (3 - 2 * phase);
 
     const angles = getExerciseAngles(exerciseName, smoothT);
 
-    // Directly mutate Three.js multi-axis 3-DOF transforms on every frame at 60 FPS
     if (bodyGroupRef.current) {
       bodyGroupRef.current.position.set(...angles.rootPos);
       bodyGroupRef.current.rotation.set(...angles.torsoRot);
       if (isPlaying) {
-        // Idle Y rotation
         bodyGroupRef.current.rotation.y += Math.sin(state.clock.elapsedTime * 0.8) * 0.02;
       }
     }
@@ -236,20 +257,6 @@ function ProceduralHumanoidModel({ exerciseName, isPlaying, speed = 1.0, progres
     if (leftKneeRef.current) leftKneeRef.current.rotation.set(...angles.leftKneeRot);
     if (rightKneeRef.current) rightKneeRef.current.rotation.set(...angles.rightKneeRot);
 
-    // Freeze-frame pose diagnostic logging for Shoulder Press
-    if (exNameLower.includes("shoulder press") && !isPlaying && Math.abs(currentProgress - lastProgressRef.current) > 0.01) {
-      lastProgressRef.current = currentProgress;
-      console.log(`[Shoulder Press Keyframe ${Math.round(currentProgress * 100)}%]`, {
-        progress: currentProgress,
-        leftArmEuler: angles.leftArmRot,
-        rightArmEuler: angles.rightArmRot,
-        leftElbowEuler: angles.leftElbowRot,
-        rightElbowEuler: angles.rightElbowRot,
-        rootPosition: angles.rootPos
-      });
-    }
-
-    // Report real-time animation progress back to parent UI
     if (isPlaying && onProgressUpdate && Math.abs(currentProgress - lastProgressRef.current) > 0.02) {
       lastProgressRef.current = currentProgress;
       onProgressUpdate(currentProgress);
@@ -296,23 +303,76 @@ function ProceduralHumanoidModel({ exerciseName, isPlaying, speed = 1.0, progres
       <mesh position={[0, 0.95, 0]} material={bodyMaterial}>
         <cylinderGeometry args={[0.26, 0.2, 0.65, 16]} />
       </mesh>
+
+      {/* Chest Muscle Overlay (Attached to Torso) */}
+      {chestMat && (
+        <mesh position={[0, 1.08, 0.14]} material={chestMat}>
+          <sphereGeometry args={[0.21, 16, 16]} />
+        </mesh>
+      )}
+
+      {/* Abs / Core Muscle Overlay (Attached to Torso) */}
+      {absMat && (
+        <mesh position={[0, 0.78, 0.13]} material={absMat}>
+          <cylinderGeometry args={[0.18, 0.16, 0.35, 16]} />
+        </mesh>
+      )}
+
       {/* Pelvis / Hips */}
       <mesh position={[0, 0.55, 0]} material={jointMaterial}>
         <sphereGeometry args={[0.22, 16, 16]} />
       </mesh>
 
+      {/* Glutes Muscle Overlay (Attached to Pelvis) */}
+      {glutesMat && (
+        <mesh position={[0, 0.55, -0.13]} material={glutesMat}>
+          <sphereGeometry args={[0.21, 16, 16]} />
+        </mesh>
+      )}
+
       {/* Left Shoulder & Arm */}
       <group ref={leftArmRef} position={[-0.32, 1.2, 0]}>
         <mesh material={jointMaterial}><sphereGeometry args={[0.1, 16, 16]} /></mesh>
+        
+        {/* Left Deltoid Overlay */}
+        {deltoidsMat && (
+          <mesh position={[0, 0, 0]} material={deltoidsMat}>
+            <sphereGeometry args={[0.13, 16, 16]} />
+          </mesh>
+        )}
+
         <mesh position={[0, -0.22, 0]} material={bodyMaterial}>
           <cylinderGeometry args={[0.07, 0.06, 0.35, 16]} />
         </mesh>
+
+        {/* Left Bicep Overlay */}
+        {bicepsMat && (
+          <mesh position={[0, -0.2, 0.04]} material={bicepsMat}>
+            <cylinderGeometry args={[0.075, 0.065, 0.22, 16]} />
+          </mesh>
+        )}
+
+        {/* Left Tricep Overlay */}
+        {tricepsMat && (
+          <mesh position={[0, -0.2, -0.04]} material={tricepsMat}>
+            <cylinderGeometry args={[0.075, 0.065, 0.22, 16]} />
+          </mesh>
+        )}
+
         <group ref={leftElbowRef} position={[0, -0.4, 0]}>
           <mesh material={jointMaterial}><sphereGeometry args={[0.07, 16, 16]} /></mesh>
           <mesh position={[0, -0.22, 0]} material={bodyMaterial}>
             <cylinderGeometry args={[0.06, 0.05, 0.35, 16]} />
           </mesh>
-          {/* Left Dumbbell Prop (Attached to Hand) */}
+
+          {/* Left Forearm Overlay */}
+          {forearmsMat && (
+            <mesh position={[0, -0.22, 0]} material={forearmsMat}>
+              <cylinderGeometry args={[0.065, 0.055, 0.24, 16]} />
+            </mesh>
+          )}
+
+          {/* Left Dumbbell Prop */}
           {isDumbbellExercise && (
             <group position={[0, -0.4, 0]} rotation={[0, 0, isHammer ? 0 : Math.PI / 2]}>
               <mesh material={dumbbellHandleMaterial}>
@@ -332,15 +392,46 @@ function ProceduralHumanoidModel({ exerciseName, isPlaying, speed = 1.0, progres
       {/* Right Shoulder & Arm */}
       <group ref={rightArmRef} position={[0.32, 1.2, 0]}>
         <mesh material={jointMaterial}><sphereGeometry args={[0.1, 16, 16]} /></mesh>
+        
+        {/* Right Deltoid Overlay */}
+        {deltoidsMat && (
+          <mesh position={[0, 0, 0]} material={deltoidsMat}>
+            <sphereGeometry args={[0.13, 16, 16]} />
+          </mesh>
+        )}
+
         <mesh position={[0, -0.22, 0]} material={bodyMaterial}>
           <cylinderGeometry args={[0.07, 0.06, 0.35, 16]} />
         </mesh>
+
+        {/* Right Bicep Overlay */}
+        {bicepsMat && (
+          <mesh position={[0, -0.2, 0.04]} material={bicepsMat}>
+            <cylinderGeometry args={[0.075, 0.065, 0.22, 16]} />
+          </mesh>
+        )}
+
+        {/* Right Tricep Overlay */}
+        {tricepsMat && (
+          <mesh position={[0, -0.2, -0.04]} material={tricepsMat}>
+            <cylinderGeometry args={[0.075, 0.065, 0.22, 16]} />
+          </mesh>
+        )}
+
         <group ref={rightElbowRef} position={[0, -0.4, 0]}>
           <mesh material={jointMaterial}><sphereGeometry args={[0.07, 16, 16]} /></mesh>
           <mesh position={[0, -0.22, 0]} material={bodyMaterial}>
             <cylinderGeometry args={[0.06, 0.05, 0.35, 16]} />
           </mesh>
-          {/* Right Dumbbell Prop (Attached to Hand) */}
+
+          {/* Right Forearm Overlay */}
+          {forearmsMat && (
+            <mesh position={[0, -0.22, 0]} material={forearmsMat}>
+              <cylinderGeometry args={[0.065, 0.055, 0.24, 16]} />
+            </mesh>
+          )}
+
+          {/* Right Dumbbell Prop */}
           {isDumbbellExercise && (
             <group position={[0, -0.4, 0]} rotation={[0, 0, isHammer ? 0 : Math.PI / 2]}>
               <mesh material={dumbbellHandleMaterial}>
@@ -362,6 +453,21 @@ function ProceduralHumanoidModel({ exerciseName, isPlaying, speed = 1.0, progres
         <mesh position={[0, -0.3, 0]} material={bodyMaterial}>
           <cylinderGeometry args={[0.1, 0.08, 0.5, 16]} />
         </mesh>
+
+        {/* Left Quad Overlay */}
+        {quadsMat && (
+          <mesh position={[0, -0.3, 0.05]} material={quadsMat}>
+            <cylinderGeometry args={[0.11, 0.09, 0.38, 16]} />
+          </mesh>
+        )}
+
+        {/* Left Hamstrings Overlay */}
+        {hamstringsMat && (
+          <mesh position={[0, -0.3, -0.05]} material={hamstringsMat}>
+            <cylinderGeometry args={[0.1, 0.08, 0.38, 16]} />
+          </mesh>
+        )}
+
         <group ref={leftKneeRef} position={[0, -0.55, 0]}>
           <mesh material={jointMaterial}><sphereGeometry args={[0.08, 16, 16]} /></mesh>
           <mesh position={[0, -0.28, 0]} material={bodyMaterial}>
@@ -375,6 +481,21 @@ function ProceduralHumanoidModel({ exerciseName, isPlaying, speed = 1.0, progres
         <mesh position={[0, -0.3, 0]} material={bodyMaterial}>
           <cylinderGeometry args={[0.1, 0.08, 0.5, 16]} />
         </mesh>
+
+        {/* Right Quad Overlay */}
+        {quadsMat && (
+          <mesh position={[0, -0.3, 0.05]} material={quadsMat}>
+            <cylinderGeometry args={[0.11, 0.09, 0.38, 16]} />
+          </mesh>
+        )}
+
+        {/* Right Hamstrings Overlay */}
+        {hamstringsMat && (
+          <mesh position={[0, -0.3, -0.05]} material={hamstringsMat}>
+            <cylinderGeometry args={[0.1, 0.08, 0.38, 16]} />
+          </mesh>
+        )}
+
         <group ref={rightKneeRef} position={[0, -0.55, 0]}>
           <mesh material={jointMaterial}><sphereGeometry args={[0.08, 16, 16]} /></mesh>
           <mesh position={[0, -0.28, 0]} material={bodyMaterial}>
@@ -385,6 +506,7 @@ function ProceduralHumanoidModel({ exerciseName, isPlaying, speed = 1.0, progres
     </group>
   );
 }
+
 
 // Helper to safely find a bone in skeleton nodes using alias list
 export function findBone(bones, aliases) {

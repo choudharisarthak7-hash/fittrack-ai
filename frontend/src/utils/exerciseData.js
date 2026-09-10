@@ -233,3 +233,218 @@ export const EXERCISE_GUIDES = {
     }
   }
 };
+
+// Detailed reference card configuration matching reference layout
+export const EXERCISE_CARD_DATA = {
+  "Push-up": {
+    name: "Push-up",
+    instructions: [
+      "Keep your body straight",
+      "Lower your chest toward the floor",
+      "Keep your elbows controlled",
+      "Push through your hands",
+      "Return to the starting position"
+    ],
+    primaryMuscles: ["Chest", "Triceps", "Shoulders"],
+    secondaryMuscles: ["Core"],
+    primaryRegionKeys: ["chest", "triceps", "deltoids"],
+    secondaryRegionKeys: ["abs"]
+  },
+  "Squat": {
+    name: "Squat",
+    instructions: [
+      "Keep your back straight",
+      "Push your hips back",
+      "Go down until your thighs are parallel",
+      "Keep your knees aligned with your toes",
+      "Return to the starting position"
+    ],
+    primaryMuscles: ["Quadriceps", "Glutes"],
+    secondaryMuscles: ["Hamstrings", "Core"],
+    primaryRegionKeys: ["quads", "glutes"],
+    secondaryRegionKeys: ["hamstrings", "abs"]
+  },
+  "Lunge": {
+    name: "Lunge",
+    instructions: [
+      "Keep your torso upright",
+      "Step forward with one leg",
+      "Lower your hips until both knees are 90°",
+      "Keep your front knee aligned",
+      "Push back to the starting position"
+    ],
+    primaryMuscles: ["Quadriceps", "Glutes"],
+    secondaryMuscles: ["Hamstrings", "Core"],
+    primaryRegionKeys: ["quads", "glutes"],
+    secondaryRegionKeys: ["hamstrings", "calves", "abs"]
+  },
+  "Bicep Curl": {
+    name: "Bicep Curl",
+    instructions: [
+      "Keep your elbows close to your body",
+      "Curl the weights up",
+      "Squeeze your biceps",
+      "Lower the weights slowly",
+      "Fully extend your arms"
+    ],
+    primaryMuscles: ["Biceps"],
+    secondaryMuscles: ["Forearms", "Shoulders"],
+    primaryRegionKeys: ["biceps"],
+    secondaryRegionKeys: ["forearms", "deltoids"]
+  },
+  "Hammer Curl": {
+    name: "Hammer Curl",
+    instructions: [
+      "Keep your elbows close to your body",
+      "Hold weights with palms facing in",
+      "Curl up without rotating your hands",
+      "Squeeze your forearms",
+      "Lower slowly"
+    ],
+    primaryMuscles: ["Biceps", "Forearms"],
+    secondaryMuscles: ["Brachialis", "Shoulders"],
+    primaryRegionKeys: ["biceps", "forearms"],
+    secondaryRegionKeys: ["brachialis", "deltoids"]
+  },
+  "Shoulder Press": {
+    name: "Shoulder Press",
+    instructions: [
+      "Keep your back straight",
+      "Start with weights at shoulder level",
+      "Press up until arms are extended",
+      "Keep your core tight",
+      "Lower with control"
+    ],
+    primaryMuscles: ["Shoulders"],
+    secondaryMuscles: ["Triceps", "Core"],
+    primaryRegionKeys: ["deltoids"],
+    secondaryRegionKeys: ["triceps", "chest", "abs"]
+  },
+  "Lateral Raise": {
+    name: "Lateral Raise",
+    instructions: [
+      "Keep a slight bend in your elbows",
+      "Raise your arms to the side",
+      "Stop at shoulder height",
+      "Keep your back straight",
+      "Lower with control"
+    ],
+    primaryMuscles: ["Shoulders"],
+    secondaryMuscles: ["Traps", "Core"],
+    primaryRegionKeys: ["deltoids"],
+    secondaryRegionKeys: ["traps", "abs"]
+  },
+  "Tricep Dip": {
+    name: "Tricep Dip",
+    instructions: [
+      "Keep your hands on the bench",
+      "Lower your body by bending elbows",
+      "Keep your back close to the bench",
+      "Push up to the starting position",
+      "Don't flare your elbows"
+    ],
+    primaryMuscles: ["Triceps"],
+    secondaryMuscles: ["Shoulders", "Chest"],
+    primaryRegionKeys: ["triceps"],
+    secondaryRegionKeys: ["deltoids", "chest"]
+  },
+  "Plank": {
+    name: "Plank",
+    instructions: [
+      "Keep your body in a straight line",
+      "Engage your core",
+      "Keep your elbows under shoulders",
+      "Hold the position",
+      "Breathe normally"
+    ],
+    primaryMuscles: ["Core"],
+    secondaryMuscles: ["Shoulders", "Glutes"],
+    primaryRegionKeys: ["abs"],
+    secondaryRegionKeys: ["deltoids", "glutes"]
+  },
+  "Sit-up": {
+    name: "Sit-up",
+    instructions: [
+      "Lie on your back with knees bent",
+      "Keep your feet flat",
+      "Lift your upper body",
+      "Squeeze your abs",
+      "Lower with control"
+    ],
+    primaryMuscles: ["Abs"],
+    secondaryMuscles: ["Hip Flexors", "Lower Back"],
+    primaryRegionKeys: ["abs"],
+    secondaryRegionKeys: ["hipFlexors"]
+  },
+  "Crunch": {
+    name: "Crunch",
+    instructions: [
+      "Lie on your back with knees bent",
+      "Keep your hands behind your head",
+      "Lift your shoulders",
+      "Squeeze your abs",
+      "Lower with control"
+    ],
+    primaryMuscles: ["Abs"],
+    secondaryMuscles: ["Hip Flexors", "Lower Back"],
+    primaryRegionKeys: ["abs"],
+    secondaryRegionKeys: ["hipFlexors"]
+  },
+  "Leg Raise": {
+    name: "Leg Raise",
+    instructions: [
+      "Lie on your back",
+      "Keep your lower back on the floor",
+      "Raise your legs slowly",
+      "Stop at the top",
+      "Lower with control"
+    ],
+    primaryMuscles: ["Lower Abs"],
+    secondaryMuscles: ["Hip Flexors", "Core"],
+    primaryRegionKeys: ["lowerAbs"],
+    secondaryRegionKeys: ["hipFlexors", "abs"]
+  },
+  "Jumping Jack": {
+    name: "Jumping Jack",
+    instructions: [
+      "Start with feet together",
+      "Jump while spreading your legs",
+      "Raise your arms overhead",
+      "Return to starting position",
+      "Keep a steady pace"
+    ],
+    primaryMuscles: ["Full Body"],
+    secondaryMuscles: ["Legs", "Shoulders"],
+    primaryRegionKeys: ["deltoids", "quads"],
+    secondaryRegionKeys: ["calves", "abs"]
+  },
+  "Mountain Climber": {
+    name: "Mountain Climber",
+    instructions: [
+      "Start in a high plank position",
+      "Bring one knee to your chest",
+      "Switch legs quickly",
+      "Keep your core tight",
+      "Maintain a steady rhythm"
+    ],
+    primaryMuscles: ["Core", "Legs"],
+    secondaryMuscles: ["Shoulders", "Chest"],
+    primaryRegionKeys: ["abs", "quads"],
+    secondaryRegionKeys: ["deltoids", "chest"]
+  },
+  "Burpee": {
+    name: "Burpee",
+    instructions: [
+      "Start in a squat position",
+      "Place hands on the floor",
+      "Kick your feet back (plank)",
+      "Return feet forward",
+      "Jump up with arms overhead"
+    ],
+    primaryMuscles: ["Full Body"],
+    secondaryMuscles: ["Legs", "Core"],
+    primaryRegionKeys: ["chest", "quads", "deltoids"],
+    secondaryRegionKeys: ["abs", "glutes"]
+  }
+};
+

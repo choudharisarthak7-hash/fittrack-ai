@@ -1,27 +1,49 @@
 import React, { useState, useRef, Suspense } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, PerspectiveCamera } from '@react-three/drei';
-import { Play, Pause, RotateCcw, Camera, Eye, Sliders, Video, Layers } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import {
+  Play,
+  Pause,
+  Square,
+  RotateCcw,
+  Camera,
+  Eye,
+  Sliders,
+  Video,
+  Layers,
+  ArrowLeft,
+  MoreVertical,
+  Volume2,
+  ChevronDown
+} from 'lucide-react';
 import { EXERCISE_3D_CONFIG } from '../../utils/exercise3DConfig';
+import { EXERCISE_CARD_DATA } from '../../utils/exerciseData';
 import { TrainerModel } from './TrainerModel';
 import { ExerciseEnvironment } from './ExerciseEnvironment';
 import { ExerciseEquipment } from './ExerciseEquipment';
 import { ExerciseAngleOverlay } from './ExerciseAngleOverlay';
 import { ThreeErrorBoundary } from './ThreeErrorBoundary';
 import { ExerciseReferenceComparison } from './ExerciseReferenceComparison';
+import { useLanguage } from '../../utils/i18n';
+import { voiceCoach } from '../../utils/voiceCoach';
 
-export const Exercise3DGuide = ({ exerciseName }) => {
-  const config = EXERCISE_3D_CONFIG[exerciseName] || EXERCISE_3D_CONFIG["Squat"];
+export const Exercise3DGuide = ({ exerciseName = "Push-up", onBack }) => {
+  const navigate = useNavigate();
+  const { currentLang } = useLanguage();
+  const config = EXERCISE_3D_CONFIG[exerciseName] || EXERCISE_3D_CONFIG["Push-up"];
+  const cardData = EXERCISE_CARD_DATA[exerciseName] || EXERCISE_CARD_DATA["Push-up"];
 
   // View Mode: '3d' or 'compare'
   const [viewMode, setViewMode] = useState('3d');
 
-  // Playback & View States (Initial isPlaying = false per testing spec)
+  // Playback & View States (Initial isPlaying = false per requirement)
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(config.speed || 1.0);
   const [cameraView, setCameraView] = useState(config.defaultView || 'side');
   const [progress, setProgress] = useState(0.0);
-  const [showAngles, setShowAngles] = useState(true);
+  const [showAngles, setShowAngles] = useState(false);
+  const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
 
   const controlsRef = useRef();
 
@@ -33,14 +55,26 @@ export const Exercise3DGuide = ({ exerciseName }) => {
     return [2.4, base[1], 2.4]; // 45 degree view
   };
 
+  const handleStartWorkout = () => {
+    if (!isPlaying) {
+      setIsPlaying(true);
+    } else {
+      setIsPlaying(false);
+    }
+  };
+
+  const handlePause = () => {
+    setIsPlaying(false);
+  };
+
+  const handleStop = () => {
+    setIsPlaying(false);
+    setProgress(0.0);
+  };
+
   const handleSeek = (fraction) => {
     setIsPlaying(false);
     setProgress(fraction);
-  };
-
-  const handleRestart = () => {
-    setProgress(0.0);
-    setIsPlaying(true);
   };
 
   const handleResetCamera = () => {
@@ -49,10 +83,19 @@ export const Exercise3DGuide = ({ exerciseName }) => {
     }
   };
 
+  const handleSpeakInstructions = () => {
+    const speechText = `${cardData.name}. Instructions: ${cardData.instructions.join('. ')}`;
+    voiceCoach.speak(speechText, currentLang);
+  };
+
+  const handleNavigateToCamera = () => {
+    handleStop();
+    navigate(`/ai-trainer?workout=${encodeURIComponent(cardData.name)}`);
+  };
+
   if (viewMode === 'compare') {
     return (
       <div className="w-full flex flex-col gap-3">
-        {/* Mode Selector Header */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5 p-1 bg-slate-900/90 rounded-xl border border-slate-800">
             <button
@@ -64,7 +107,7 @@ export const Exercise3DGuide = ({ exerciseName }) => {
             </button>
             <button
               onClick={() => setViewMode('compare')}
-              className="px-3 py-1.5 rounded-lg text-xs font-bold bg-purple-600 text-white shadow-md flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white shadow-md flex items-center gap-1.5"
             >
               <Video className="w-3.5 h-3.5" />
               <span>Compare Reference Video</span>
@@ -78,32 +121,63 @@ export const Exercise3DGuide = ({ exerciseName }) => {
   }
 
   return (
-    <div className="w-full flex flex-col gap-3">
-      {/* Mode Selector Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1.5 p-1 bg-slate-900/90 rounded-xl border border-slate-800">
+    <div className="w-full bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-6 shadow-2xl space-y-4">
+      {/* Top Header matching reference image: ← [Exercise Name] ⋮ */}
+      <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="flex items-center gap-3">
+          {onBack && (
+            <button
+              onClick={onBack}
+              className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
+              title="Back"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+          )}
+          <h2 className="text-xl sm:text-2xl font-black text-white flex items-center gap-2">
+            <span>{cardData.name}</span>
+          </h2>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {/* Mode Switcher */}
+          <div className="hidden sm:flex items-center gap-1 p-1 bg-slate-950 rounded-xl border border-slate-800">
+            <button
+              onClick={() => setViewMode('3d')}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-blue-600 text-white shadow flex items-center gap-1"
+            >
+              <Layers className="w-3 h-3" />
+              <span>3D</span>
+            </button>
+            <button
+              onClick={() => setViewMode('compare')}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold text-slate-400 hover:text-white transition flex items-center gap-1"
+            >
+              <Video className="w-3 h-3" />
+              <span>Compare</span>
+            </button>
+          </div>
+
           <button
-            onClick={() => setViewMode('3d')}
-            className="px-3 py-1.5 rounded-lg text-xs font-bold bg-cyan-600 text-white shadow-md flex items-center gap-1.5"
+            onClick={handleSpeakInstructions}
+            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
+            title="Read Exercise Instructions"
           >
-            <Layers className="w-3.5 h-3.5" />
-            <span>3D Guide Only</span>
+            <Volume2 className="w-5 h-5 text-cyan-400" />
           </button>
-          <button
-            onClick={() => setViewMode('compare')}
-            className="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition flex items-center gap-1.5"
-          >
-            <Video className="w-3.5 h-3.5" />
-            <span>Compare Reference Video</span>
+
+          <button className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition">
+            <MoreVertical className="w-5 h-5" />
           </button>
         </div>
       </div>
-      {/* 3D Canvas Viewport */}
-      <div className="relative w-full h-80 sm:h-96 bg-slate-950 rounded-2xl overflow-hidden border border-slate-800 shadow-2xl">
+
+      {/* 3D Canvas Viewport Container matching reference style */}
+      <div className="relative w-full h-80 sm:h-96 bg-gradient-to-b from-slate-950 to-slate-900 rounded-2xl overflow-hidden border border-slate-800 shadow-inner">
         <ThreeErrorBoundary>
           <Canvas shadows>
             <PerspectiveCamera makeDefault position={getCameraPosition()} fov={45} />
-            
+
             <Suspense fallback={null}>
               <ExerciseEnvironment />
               <ExerciseEquipment equipmentType={config.equipment} />
@@ -131,19 +205,93 @@ export const Exercise3DGuide = ({ exerciseName }) => {
         {/* Real-time Angle Overlay Indicator */}
         <ExerciseAngleOverlay exerciseName={exerciseName} showAngles={showAngles} />
 
-        {/* Viewport Top Right Actions */}
-        <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
+        {/* Viewport Overlay Controls - Bottom Left: Start Workout Button */}
+        <div className="absolute bottom-4 left-4 z-20 flex items-center gap-2">
+          <button
+            onClick={handleStartWorkout}
+            className={`px-5 py-2.5 rounded-xl font-extrabold text-xs sm:text-sm shadow-xl transition flex items-center gap-2 active:scale-95 ${
+              isPlaying
+                ? 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+                : 'bg-blue-600 hover:bg-blue-500 text-white shadow-blue-600/30'
+            }`}
+          >
+            {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
+            <span>{isPlaying ? 'Pause Demo' : 'Start Workout'}</span>
+          </button>
+
+          <button
+            onClick={handleNavigateToCamera}
+            className="px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-extrabold text-xs sm:text-sm shadow-lg transition flex items-center gap-1.5 active:scale-95"
+            title="Start Camera Pose Detection"
+          >
+            <Camera className="w-4 h-4" />
+            <span className="hidden sm:inline">Camera Mode</span>
+          </button>
+        </div>
+
+        {/* Viewport Overlay Controls - Bottom Right: Play/Pause, Stop & Speed Selector */}
+        <div className="absolute bottom-4 right-4 z-20 flex items-center gap-2 bg-slate-900/90 backdrop-blur-md p-1.5 rounded-xl border border-slate-800 shadow-xl">
+          {/* Pause / Play Toggle */}
+          <button
+            onClick={() => setIsPlaying((prev) => !prev)}
+            className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition"
+            title={isPlaying ? "Pause" : "Play"}
+          >
+            {isPlaying ? <Pause className="w-4 h-4 text-amber-400" /> : <Play className="w-4 h-4 text-emerald-400 fill-current" />}
+          </button>
+
+          {/* Stop / Reset */}
+          <button
+            onClick={handleStop}
+            className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition"
+            title="Stop & Reset"
+          >
+            <Square className="w-4 h-4 text-rose-400 fill-current" />
+          </button>
+
+          {/* Speed Selector */}
+          <div className="relative">
+            <button
+              onClick={() => setSpeedMenuOpen((prev) => !prev)}
+              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono font-extrabold text-xs border border-slate-700 flex items-center gap-1"
+            >
+              <span>{speed.toFixed(1)}x</span>
+              <ChevronDown className="w-3 h-3 text-slate-400" />
+            </button>
+
+            {speedMenuOpen && (
+              <div className="absolute bottom-full right-0 mb-2 w-20 bg-slate-900 border border-slate-800 rounded-xl shadow-2xl p-1 z-30 flex flex-col gap-0.5">
+                {[0.5, 1.0, 1.5, 2.0].map((s) => (
+                  <button
+                    key={s}
+                    onClick={() => {
+                      setSpeed(s);
+                      setSpeedMenuOpen(false);
+                    }}
+                    className={`w-full py-1 rounded-lg text-xs font-mono font-bold transition ${
+                      speed === s ? 'bg-blue-600 text-white' : 'text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {s}x
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Viewport Top Right Camera Controls */}
+        <div className="absolute top-4 right-4 z-20 flex items-center gap-1.5">
           <button
             onClick={() => setShowAngles((prev) => !prev)}
-            className={`p-2 rounded-xl border text-xs font-bold transition flex items-center gap-1.5 backdrop-blur-md ${
+            className={`p-2 rounded-xl text-xs font-bold transition flex items-center gap-1 backdrop-blur-md ${
               showAngles
-                ? 'bg-cyan-600/30 text-cyan-300 border-cyan-500/50'
-                : 'bg-slate-900/80 text-slate-400 border-slate-800'
+                ? 'bg-cyan-600/30 text-cyan-300 border border-cyan-500/50'
+                : 'bg-slate-900/80 text-slate-400 border border-slate-800'
             }`}
-            title="Toggle Joint Angles Overlay"
+            title="Toggle Joint Angles"
           >
             <Eye className="w-4 h-4" />
-            <span className="hidden sm:inline">Show Angles</span>
           </button>
 
           <button
@@ -154,117 +302,79 @@ export const Exercise3DGuide = ({ exerciseName }) => {
             <Camera className="w-4 h-4" />
           </button>
         </div>
-
-        {/* Viewport Label */}
-        <div className="pointer-events-none absolute bottom-3 right-4 z-10 text-[10px] text-slate-500 font-mono">
-          R3F 3D Anatomical Guide Viewport
-        </div>
       </div>
 
-      {/* Animation Progress Slider & Keyframe Seeks */}
-      <div className="glass-card p-3 rounded-xl border border-slate-800/80 flex flex-col sm:flex-row items-center gap-3">
-        <div className="flex items-center gap-2 shrink-0">
-          <Sliders className="w-4 h-4 text-cyan-400 shrink-0" />
-          <span className="text-xs font-bold text-slate-400">Timeline</span>
+      {/* Timeline Scrubbing Bar */}
+      <div className="glass-card p-2.5 rounded-xl border border-slate-800/80 flex items-center gap-3">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <Sliders className="w-3.5 h-3.5 text-blue-400" />
+          <span className="text-[11px] font-bold text-slate-400">Timeline:</span>
         </div>
-        <div className="w-full flex items-center gap-3">
-          <input
-            type="range"
-            min="0"
-            max="1"
-            step="0.01"
-            value={progress}
-            onChange={(e) => handleSeek(parseFloat(e.target.value))}
-            className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"
-          />
-          <span className="text-xs font-mono font-bold text-cyan-300 shrink-0 w-10 text-right">
-            {Math.round(progress * 100)}%
-          </span>
-        </div>
-        {/* Quick Pose Keyframe Buttons */}
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            onClick={() => handleSeek(0.0)}
-            className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"
-          >
-            START
-          </button>
-          <button
-            onClick={() => handleSeek(0.5)}
-            className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"
-          >
-            MID
-          </button>
-          <button
-            onClick={() => handleSeek(0.95)}
-            className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"
-          >
-            END
-          </button>
-        </div>
+        <input
+          type="range"
+          min="0"
+          max="1"
+          step="0.01"
+          value={progress}
+          onChange={(e) => handleSeek(parseFloat(e.target.value))}
+          className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-blue-500"
+        />
+        <span className="text-xs font-mono font-extrabold text-blue-400 shrink-0 w-10 text-right">
+          {Math.round(progress * 100)}%
+        </span>
       </div>
 
-      {/* Comprehensive Control Toolbar */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        {/* Playback Controls */}
-        <div className="glass-card p-2.5 rounded-xl border border-slate-800/80 flex items-center justify-center gap-2">
-          <button
-            onClick={() => setIsPlaying((prev) => !prev)}
-            className={`p-2 rounded-lg font-bold text-xs transition flex items-center gap-1.5 ${
-              isPlaying
-                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                : 'bg-emerald-600 text-white shadow-md'
-            }`}
-          >
-            {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-            <span>{isPlaying ? 'Pause' : 'Play'}</span>
-          </button>
-
-          <button
-            onClick={handleRestart}
-            className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition"
-            title="Restart Animation"
-          >
-            <RotateCcw className="w-4 h-4" />
-          </button>
+      {/* Exercise Information Grid matching reference layout */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
+        {/* Left Column: Exercise Instructions */}
+        <div className="space-y-3">
+          <h3 className="text-sm font-black text-white tracking-wide uppercase">
+            Exercise Instructions
+          </h3>
+          <ul className="space-y-2">
+            {cardData.instructions.map((inst, idx) => (
+              <li key={idx} className="flex items-start gap-2 text-xs font-semibold text-slate-300">
+                <span className="text-blue-500 font-extrabold select-none">•</span>
+                <span>{inst}</span>
+              </li>
+            ))}
+          </ul>
         </div>
 
-        {/* Speed Controls */}
-        <div className="glass-card p-2.5 rounded-xl border border-slate-800/80 flex items-center justify-center gap-1.5">
-          <span className="text-[11px] font-bold text-slate-400 mr-1">Speed:</span>
-          {[0.5, 1.0, 1.5].map((s) => (
-            <button
-              key={s}
-              onClick={() => setSpeed(s)}
-              className={`px-2.5 py-1 rounded-lg text-xs font-extrabold transition ${
-                speed === s
-                  ? 'bg-cyan-600 text-white shadow'
-                  : 'bg-slate-800 text-slate-400 hover:text-white border border-slate-700'
-              }`}
-            >
-              {s}x
-            </button>
-          ))}
-        </div>
+        {/* Right Column: Primary & Secondary Muscles */}
+        <div className="space-y-4">
+          {/* Primary Muscles */}
+          <div className="space-y-2">
+            <h3 className="text-sm font-black text-white tracking-wide uppercase">
+              Primary Muscles
+            </h3>
+            <div className="flex flex-wrap items-center gap-3">
+              {cardData.primaryMuscles.map((muscle, idx) => (
+                <div key={idx} className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
+                  <span className="w-2.5 h-2.5 rounded-full bg-red-500 shadow-sm shadow-red-500/50 inline-block"></span>
+                  <span>{muscle}</span>
+                </div>
+              ))}
+            </div>
+          </div>
 
-        {/* Camera Preset Buttons */}
-        <div className="glass-card p-2.5 rounded-xl border border-slate-800/80 flex items-center justify-center gap-1.5">
-          <span className="text-[11px] font-bold text-slate-400 mr-1">View:</span>
-          {['front', 'side', '45'].map((v) => (
-            <button
-              key={v}
-              onClick={() => setCameraView(v)}
-              className={`px-2.5 py-1 rounded-lg text-xs font-extrabold capitalize transition ${
-                cameraView === v
-                  ? 'bg-purple-600 text-white shadow'
-                  : 'bg-slate-800 text-slate-400 hover:text-white border border-slate-700'
-              }`}
-            >
-              {v === '45' ? '45°' : v}
-            </button>
-          ))}
+          {/* Secondary Muscles */}
+          <div className="space-y-2">
+            <h3 className="text-sm font-black text-white tracking-wide uppercase">
+              Secondary Muscles
+            </h3>
+            <div className="flex flex-wrap items-center gap-3">
+              {cardData.secondaryMuscles.map((muscle, idx) => (
+                <div key={idx} className="flex items-center gap-1.5 text-xs font-bold text-slate-300">
+                  <span className="w-2.5 h-2.5 rounded-full bg-blue-400 shadow-sm shadow-blue-400/50 inline-block"></span>
+                  <span>{muscle}</span>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
     </div>
   );
 };
+
