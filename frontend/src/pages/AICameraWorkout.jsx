@@ -4,13 +4,15 @@ import axios from 'axios';
 import { Pose } from '@mediapipe/pose';
 import { CameraHUD } from '../components/CameraHUD';
 import { SkeletonOverlay } from '../components/SkeletonOverlay';
+import { BadRepReplayModal } from '../components/BadRepReplayModal';
 import {
   checkPositionReadiness,
   analyzePose,
   calculateLandmarkConfidence
 } from '../utils/poseAnalyzer';
 import { voiceCoach } from '../utils/voiceCoach';
-import { useLanguage } from '../utils/i18n';
+import { voiceAssistant } from '../utils/voiceAssistant';
+import { useLanguage, TRANSLATIONS } from '../utils/i18n';
 import { AlertCircle, Octagon } from 'lucide-react';
 
 export const AICameraWorkout = () => {
@@ -28,6 +30,7 @@ export const AICameraWorkout = () => {
   const animationFrameRef = useRef(null);
   const poseStateRef = useRef({});
   const stableFramesRef = useRef(0);
+  const repFrameBufferRef = useRef([]);
 
   // States
   const [cameraState, setCameraState] = useState('CAMERA_OFF');
@@ -48,7 +51,17 @@ export const AICameraWorkout = () => {
   const [isVoiceOn, setIsVoiceOn] = useState(true);
   const [showEndTaskModal, setShowEndTaskModal] = useState(false);
 
-  // Synchronization Refs for React Closure Fix (Ensures MediaPipe callback sees fresh state)
+  // Bad Rep Replay States
+  const [lastBadRep, setLastBadRep] = useState(null);
+  const [badRepsList, setBadRepsList] = useState([]);
+  const [activeReplayRep, setActiveReplayRep] = useState(null);
+  const [isReplayModalOpen, setIsReplayModalOpen] = useState(false);
+
+  // Voice Assistant States
+  const [isAssistantListening, setIsAssistantListening] = useState(false);
+  const [speechBubble, setSpeechBubble] = useState(null);
+
+  // Synchronization Refs for React Closures
   const cameraStateRef = useRef(cameraState);
   cameraStateRef.current = cameraState;
 
@@ -73,6 +86,18 @@ export const AICameraWorkout = () => {
   const invalidRepsRef = useRef(invalidReps);
   invalidRepsRef.current = invalidReps;
 
+  const lastBadRepRef = useRef(lastBadRep);
+  lastBadRepRef.current = lastBadRep;
+
+  const formScoreRef = useRef(formScore);
+  formScoreRef.current = formScore;
+
+  const isFormCorrectRef = useRef(isFormCorrect);
+  isFormCorrectRef.current = isFormCorrect;
+
+  const instructionRef = useRef(instruction);
+  instructionRef.current = instruction;
+
   // Debug Panel Tracking Refs
   const mainAngleRef = useRef(0);
   const hipAngleRef = useRef(0);
@@ -90,6 +115,15 @@ export const AICameraWorkout = () => {
     setCameraState(newState);
   };
 
+  const getTargetAngleForExercise = (ex) => {
+    const name = (ex || '').toLowerCase();
+    if (name.includes('squat') || name.includes('push') || name.includes('lunge') || name.includes('dip') || name.includes('burpee') || name.includes('raise')) return 90;
+    if (name.includes('curl')) return 85;
+    if (name.includes('press')) return 145;
+    if (name.includes('plank')) return 180;
+    return 90;
+  };
+
   useEffect(() => {
     voiceCoach.initAudio();
     startCameraPipeline();
@@ -97,6 +131,7 @@ export const AICameraWorkout = () => {
 
     return () => {
       stopCameraPipeline();
+      voiceAssistant.stopListening();
     };
   }, [exerciseName, language]);
 
@@ -176,7 +211,6 @@ export const AICameraWorkout = () => {
     updateCameraState('CAMERA_OFF');
   };
 
-  // Continuous frame loop reading fresh refs
   const startFrameLoop = () => {
     let lastTime = 0;
 
@@ -188,7 +222,7 @@ export const AICameraWorkout = () => {
         cameraStateRef.current !== 'WORKOUT_COMPLETED' &&
         !showEndTaskModalRef.current
       ) {
-        if (now - lastTime > 40) { // ~25 FPS frame rate
+        if (now - lastTime > 40) {
           lastTime = now;
           if (poseEngineRef.current) {
             try {
@@ -205,9 +239,6 @@ export const AICameraWorkout = () => {
     animationFrameRef.current = requestAnimationFrame(processFrame);
   };
 
-  /**
-   * MediaPipe OnResults Callback - STRICT REAL LANDMARKS ONLY
-   */
   const onPoseResults = (results) => {
     if (!results || !results.poseLandmarks || results.poseLandmarks.length < 25) {
       handleNoPersonDetected();
@@ -223,10 +254,16 @@ export const AICameraWorkout = () => {
       return;
     }
 
-    // Identical real landmarks sent to SkeletonOverlay
     setLandmarks(lms);
 
-    // 1. Position Verification
+    // Buffer landmarks for Bad Rep Replay
+    if (cameraStateRef.current === 'EXERCISE_ACTIVE') {
+      if (repFrameBufferRef.current.length > 120) {
+        repFrameBufferRef.current.shift();
+      }
+      repFrameBufferRef.current.push(lms);
+    }
+
     const posCheck = checkPositionReadiness(lms, exerciseNameRef.current);
 
     if (!posCheck.isReady) {
@@ -251,7 +288,6 @@ export const AICameraWorkout = () => {
       }
     }
 
-    // Accumulate consecutive stable frames
     stableFramesRef.current += 1;
 
     if (
@@ -267,7 +303,6 @@ export const AICameraWorkout = () => {
       return;
     }
 
-    // 2. Transition to POSITION_READY
     if (cameraStateRef.current === 'CHECKING_POSITION' || cameraStateRef.current === 'DETECTING_PERSON') {
       updateCameraState('POSITION_READY');
       setStatusLabel(t('position_ready'));
@@ -284,7 +319,6 @@ export const AICameraWorkout = () => {
       return;
     }
 
-    // 3. EXERCISE ACTIVE - Run Pose State Machine Rep Counter & Form Analyzer
     if (cameraStateRef.current === 'EXERCISE_ACTIVE' || cameraStateRef.current === 'POSITION_READY') {
       analyzerRunningRef.current = true;
       const analysis = analyzePose(lms, exerciseNameRef.current, poseStateRef.current);
@@ -297,12 +331,6 @@ export const AICameraWorkout = () => {
       repValidRef.current = analysis.repValid;
       formErrorRef.current = analysis.form?.errors?.[0] || 'NONE';
 
-      // Full logging pipeline
-      console.log("[POSE]", { detected: analysis.detected, confidence: analysis.confidence });
-      console.log("[MOVEMENT]", { phase: analysis.phase, movementDetected: analysis.movementDetected });
-      console.log("[FORM]", analysis.form);
-      console.log("[REP]", { repCompleted: analysis.repCompleted, repValid: analysis.repValid });
-
       setFormScore(analysis.formScore);
       setStatusLabel(t(analysis.statusLabel) || t('exercise_active'));
       
@@ -313,7 +341,6 @@ export const AICameraWorkout = () => {
       setInstruction(instMsg);
       setIsFormCorrect(analysis.isFormCorrect);
 
-      // Dedicated Rep Completion Handling
       if (analysis.repCompleted) {
         if (analysis.repValid) {
           handleValidRep();
@@ -321,7 +348,6 @@ export const AICameraWorkout = () => {
           handleInvalidRep(analysis, warnMsg, instMsg);
         }
       } else if (!analysis.isFormCorrect && analysis.warning) {
-        // Continuous posture warning during active rep
         voiceCoach.speakFormWarning(instMsg, languageRef.current);
         voiceCoach.playAlertSound();
         voiceEventRef.current = `WARN: ${analysis.warning}`;
@@ -331,10 +357,10 @@ export const AICameraWorkout = () => {
   };
 
   const handleValidRep = () => {
+    repFrameBufferRef.current = [];
     setReps((prevReps) => {
       const nextReps = prevReps + 1;
       repsRef.current = nextReps;
-      console.log("[VOICE] Rep Counted:", nextReps);
       voiceCoach.speakRep(nextReps, languageRef.current);
       voiceEventRef.current = `REP_COUNT: ${nextReps}`;
       alertEventRef.current = "NONE";
@@ -348,20 +374,32 @@ export const AICameraWorkout = () => {
   };
 
   const handleInvalidRep = (analysis, warnMsg, instMsg) => {
+    const repNum = repsRef.current + invalidRepsRef.current + 1;
+    const reasonText = warnMsg || instMsg || "Required joint depth or posture angle threshold not met";
+    
+    const badRepObj = {
+      repNumber: repNum,
+      exercise: exerciseNameRef.current,
+      reason: reasonText,
+      frames: [...repFrameBufferRef.current],
+      jointAngle: Math.round(mainAngleRef.current),
+      targetAngle: getTargetAngleForExercise(exerciseNameRef.current),
+      timestamp: Date.now()
+    };
+
+    repFrameBufferRef.current = [];
+    setLastBadRep(badRepObj);
+    setBadRepsList((prev) => [...prev, badRepObj]);
+
     setInvalidReps((prev) => {
       const nextInvalid = prev + 1;
       invalidRepsRef.current = nextInvalid;
       return nextInvalid;
     });
 
-    console.log("[ALERT] Alert Sound Played for Invalid Rep");
     voiceCoach.playAlertSound();
-    alertEventRef.current = "INVALID_REP_ALERT";
-
-    console.log("[VOICE] Form Instruction Spoken:", instMsg);
-    voiceCoach.speakFormWarning(instMsg, languageRef.current);
+    voiceCoach.speakFormWarning(`Invalid rep ${repNum}. ${reasonText}`, languageRef.current);
     voiceEventRef.current = `INSTRUCTION: ${analysis.warning || 'INVALID_REP'}`;
-
     lastEventRef.current = `INVALID_REP_${invalidRepsRef.current + 1}`;
   };
 
@@ -442,51 +480,98 @@ export const AICameraWorkout = () => {
     });
   };
 
+  const handleOpenBadRepReplay = (repObj) => {
+    setActiveReplayRep(repObj || lastBadRep);
+    setIsReplayModalOpen(true);
+  };
+
+  // Natural Voice Conversation Intent Handler
+  const handleVoiceIntent = (intent, userText) => {
+    const lang = languageRef.current;
+    const remaining = Math.max(0, targetRepsRef.current - repsRef.current);
+    let aiText = "";
+
+    if (intent === 'REPS_LEFT') {
+      if (lang === 'hi') {
+        aiText = `आपके ${remaining} रेप्स बाकी हैं।`;
+      } else if (lang === 'mr') {
+        aiText = `तुमचे ${remaining} रेप्स बाकी आहेत.`;
+      } else {
+        aiText = `You have ${remaining} reps remaining out of ${targetRepsRef.current}.`;
+      }
+    } else if (intent === 'WHY_INVALID') {
+      const bad = lastBadRepRef.current;
+      if (bad) {
+        if (lang === 'hi') {
+          aiText = `आपका पिछला रेप रिजेक्ट हुआ: ${bad.reason}। आपका एंगल ${bad.jointAngle} डिग्री था।`;
+        } else if (lang === 'mr') {
+          aiText = `तुमचा शेवटचा रेप चुकीचा होता: ${bad.reason}.`;
+        } else {
+          aiText = `Your last ${bad.exercise} rep was rejected because ${bad.reason}. Joint angle reached ${bad.jointAngle} degrees instead of ${bad.targetAngle} degrees.`;
+        }
+      } else {
+        aiText = lang === 'hi' ? "आपका कोई बैड रेप नहीं मिला।" : (lang === 'mr' ? "तुमचा कोणताही चुकीचा रेप नाही." : "Great job! You don't have any invalid reps recorded yet.");
+      }
+    } else if (intent === 'FORM_CHECK') {
+      if (isFormCorrectRef.current) {
+        aiText = lang === 'hi' ? `आपकी फॉर्म बहुत अच्छी है (${formScoreRef.current}%)। ऐसे ही करते रहें!` : (lang === 'mr' ? `तुमची फॉर्म उत्तम आहे (${formScoreRef.current}%).` : `Your form is excellent (${formScoreRef.current}%). Keep your posture locked and back straight!`);
+      } else {
+        aiText = `Form Warning: ${instructionRef.current}`;
+      }
+    } else if (intent === 'STOP_WORKOUT') {
+      aiText = lang === 'hi' ? "वर्कआउट रोका जा रहा है।" : (lang === 'mr' ? "वर्कआउट थांबवले आहे." : "Okay. Stopping your workout session now.");
+      handleWorkoutComplete(repsRef.current, invalidRepsRef.current, formScoreRef.current);
+    } else if (intent === 'PAUSE_WORKOUT') {
+      aiText = "Pausing workout.";
+      togglePause();
+    } else if (intent === 'RESUME_WORKOUT') {
+      aiText = "Resuming workout.";
+      togglePause();
+    } else if (intent === 'REPLAY_BAD_REP') {
+      if (lastBadRepRef.current) {
+        aiText = "Opening bad rep motion replay now.";
+        handleOpenBadRepReplay(lastBadRepRef.current);
+      } else {
+        aiText = "No bad rep available to replay.";
+      }
+    }
+
+    if (aiText) {
+      setSpeechBubble({ userText, aiText });
+      voiceCoach.speak(aiText, true, lang);
+      setTimeout(() => {
+        setSpeechBubble(null);
+      }, 7000);
+    }
+  };
+
+  const toggleAssistant = () => {
+    setIsAssistantListening((prev) => {
+      const next = !prev;
+      if (next) {
+        voiceAssistant.startListening(languageRef.current, handleVoiceIntent);
+      } else {
+        voiceAssistant.stopListening();
+      }
+      return next;
+    });
+  };
+
   return (
     <div ref={containerRef} className="relative w-full h-[calc(100vh-100px)] min-h-[500px] bg-slate-950 rounded-3xl overflow-hidden border border-slate-800 shadow-2xl flex items-center justify-center">
-      {/* Video Stream Element */}
       <video
         ref={videoRef}
         playsInline
         muted
-        className="w-full h-full object-cover transform -scale-x-100"
+        className="absolute inset-0 w-full h-full object-cover transform -scale-x-100 opacity-90"
       />
 
-      {/* Mirrored Real Skeleton Overlay */}
       <SkeletonOverlay
         landmarks={landmarks}
-        width={containerRef.current?.clientWidth || 1280}
-        height={containerRef.current?.clientHeight || 720}
+        exerciseName={exerciseName}
         isFormCorrect={isFormCorrect}
       />
 
-      {/* 🔍 DETAILED DEVELOPER DEBUG PANEL (Requirement 19) */}
-      <div className="absolute top-4 left-4 z-20 bg-slate-900/95 backdrop-blur-md border border-cyan-500/40 rounded-2xl p-3 text-[10px] font-mono text-cyan-300 shadow-2xl space-y-1 max-w-[270px]">
-        <div className="flex items-center justify-between border-b border-cyan-500/20 pb-1 mb-1">
-          <span className="font-extrabold text-cyan-400">🔍 PIPELINE DEBUG HUD</span>
-          <span className={`w-2 h-2 rounded-full ${landmarks ? 'bg-emerald-400 animate-pulse' : 'bg-rose-500'}`} />
-        </div>
-        <div>POSE DETECTED: <span className={landmarks ? "text-emerald-400 font-bold" : "text-rose-400 font-bold"}>{landmarks ? "YES" : "NO"}</span></div>
-        <div>LANDMARKS: <span className="text-white font-bold">{landmarks ? landmarks.length : 0}</span></div>
-        <div>CONFIDENCE: <span className="text-white font-bold">{confidence}%</span></div>
-        <div>POSITION READY: <span className={cameraState === 'POSITION_READY' || cameraState === 'EXERCISE_ACTIVE' ? "text-emerald-400 font-bold" : "text-amber-400"}>{cameraState === 'POSITION_READY' || cameraState === 'EXERCISE_ACTIVE' ? "YES" : "NO"}</span></div>
-        <div className="pt-0.5 border-t border-slate-800">EXERCISE: <span className="text-amber-300 font-bold">{exerciseName}</span></div>
-        <div>PHASE: <span className="text-purple-300 font-bold">{movementStateRef.current}</span></div>
-        <div>MOVEMENT: <span className={movementStateRef.current !== 'START' ? "text-emerald-400 font-bold" : "text-slate-400"}>{movementStateRef.current !== 'START' ? "YES" : "NO"}</span></div>
-        <div>KNEE ANGLE: <span className="text-cyan-200 font-bold">{mainAngleRef.current}°</span></div>
-        <div>HIP ANGLE: <span className="text-cyan-200 font-bold">{hipAngleRef.current}°</span></div>
-        <div className="pt-0.5 border-t border-slate-800">FORM: <span className={isFormCorrect ? "text-emerald-400 font-bold" : "text-rose-400 font-bold"}>{isFormCorrect ? "VALID" : "INVALID"}</span></div>
-        <div>FORM SCORE: <span className="text-white font-bold">{formScore}</span></div>
-        <div className="truncate">ERROR: <span className="text-rose-300 font-bold">{formErrorRef.current}</span></div>
-        <div className="pt-0.5 border-t border-slate-800">REP COMPLETED: <span className={repCompletedRef.current ? "text-emerald-400 font-bold" : "text-slate-400"}>{repCompletedRef.current ? "YES" : "NO"}</span></div>
-        <div>REP VALID: <span className={repValidRef.current ? "text-emerald-400 font-bold" : "text-rose-400 font-bold"}>{repValidRef.current ? "YES" : "NO"}</span></div>
-        <div className="pt-0.5 border-t border-slate-800 text-xs">VALID REPS: <span className="text-emerald-400 font-extrabold">{reps}</span></div>
-        <div className="text-xs">INVALID REPS: <span className="text-rose-400 font-extrabold">{invalidReps}</span></div>
-        <div className="truncate text-slate-400 text-[9px] pt-0.5 border-t border-slate-800">VOICE: {voiceEventRef.current}</div>
-        <div className="truncate text-slate-400 text-[9px]">ALERT: {alertEventRef.current}</div>
-      </div>
-
-      {/* Camera HUD Controls */}
       <CameraHUD
         exerciseName={exerciseName}
         reps={reps}
@@ -500,60 +585,46 @@ export const AICameraWorkout = () => {
         isPaused={isPaused}
         isFullscreen={isFullscreen}
         isVoiceOn={isVoiceOn}
+        lastBadRep={lastBadRep}
+        onReplayBadRep={handleOpenBadRepReplay}
+        isAssistantListening={isAssistantListening}
+        onToggleAssistant={toggleAssistant}
+        speechBubble={speechBubble}
         onTogglePause={togglePause}
-        onStop={() => handleWorkoutComplete(reps, invalidReps, formScore)}
+        onStop={() => navigate('/workouts')}
         onEndTaskClick={() => setShowEndTaskModal(true)}
         onToggleFullscreen={toggleFullscreen}
         onToggleVoice={toggleVoice}
       />
 
-      {/* 🛑 END TASK CONFIRMATION MODAL */}
+      <BadRepReplayModal
+        badRep={activeReplayRep}
+        isOpen={isReplayModalOpen}
+        onClose={() => setIsReplayModalOpen(false)}
+      />
+
       {showEndTaskModal && (
-        <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-6 z-40">
-          <div className="max-w-md w-full bg-slate-900 border border-slate-700/80 rounded-3xl p-6 shadow-2xl space-y-6 text-center">
-            <div className="w-16 h-16 rounded-2xl bg-rose-500/20 text-rose-400 border border-rose-500/30 flex items-center justify-center mx-auto">
-              <Octagon className="w-8 h-8 fill-rose-500 text-slate-900" />
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4 pointer-events-auto">
+          <div className="glass-card max-w-md w-full p-6 rounded-3xl border border-slate-800 shadow-2xl text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-rose-950 text-rose-400 border border-rose-800 flex items-center justify-center mx-auto">
+              <Octagon className="w-6 h-6 fill-rose-500/20" />
             </div>
-
-            <div>
-              <h3 className="text-xl font-extrabold text-white">{t('end_task_title')}</h3>
-              <p className="text-sm font-semibold text-slate-300 mt-2">
-                {t('end_task_confirm_question')}
-              </p>
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-3 pt-2">
+            <h3 className="text-xl font-black text-white">{t('end_task')}</h3>
+            <p className="text-xs text-slate-300">Are you sure you want to end your active training task?</p>
+            <div className="grid grid-cols-2 gap-3 pt-2">
               <button
                 onClick={() => setShowEndTaskModal(false)}
-                className="flex-1 py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-extrabold text-xs transition border border-slate-700"
+                className="py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs transition"
               >
-                {t('continue_workout')}
+                {t('cancel')}
               </button>
-
               <button
                 onClick={handleConfirmEndTask}
-                className="flex-1 py-3 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs shadow-lg shadow-rose-600/30 transition flex items-center justify-center gap-1.5"
+                className="py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs shadow-lg shadow-rose-600/30 transition"
               >
-                <span>🛑 {t('end_task')}</span>
+                {t('confirm')}
               </button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Camera error popup */}
-      {cameraError && (
-        <div className="absolute inset-0 bg-slate-950/90 flex items-center justify-center p-6 z-30">
-          <div className="max-w-md text-center space-y-4">
-            <AlertCircle className="w-12 h-12 text-rose-500 mx-auto" />
-            <h3 className="text-xl font-bold text-white">{t('camera_permission_required')}</h3>
-            <p className="text-sm text-slate-300">{cameraError}</p>
-            <button
-              onClick={startCameraPipeline}
-              className="px-6 py-3 rounded-xl bg-cyan-600 text-white font-bold text-sm shadow-lg"
-            >
-              {t('retry')}
-            </button>
           </div>
         </div>
       )}

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, Pause, Square, Maximize2, Minimize2, Volume2, VolumeX, ShieldCheck, Octagon } from 'lucide-react';
+import { Play, Pause, Square, Maximize2, Minimize2, Volume2, VolumeX, ShieldCheck, Octagon, RotateCcw, Mic } from 'lucide-react';
 import { useLanguage } from '../utils/i18n';
 
 export const CameraHUD = ({
@@ -15,6 +15,11 @@ export const CameraHUD = ({
   isPaused,
   isFullscreen,
   isVoiceOn,
+  lastBadRep = null,
+  onReplayBadRep,
+  isAssistantListening = false,
+  onToggleAssistant,
+  speechBubble = null,
   onTogglePause,
   onStop,
   onEndTaskClick,
@@ -63,6 +68,19 @@ export const CameraHUD = ({
               </div>
             </div>
           </div>
+
+          {/* Replay Bad Rep Quick Button */}
+          {lastBadRep && (
+            <div className="h-10 flex items-center pl-2 border-l border-slate-700">
+              <button
+                onClick={() => onReplayBadRep && onReplayBadRep(lastBadRep)}
+                className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs shadow-lg flex items-center gap-1.5 transition active:scale-95 border border-rose-400/40"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>🔄 Replay Bad Rep #{lastBadRep.repNumber}</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Form Score Card */}
@@ -77,20 +95,37 @@ export const CameraHUD = ({
         </div>
       </div>
 
-      {/* Center Dynamic Instruction Banner */}
-      <div className={`self-center glass-card rounded-2xl px-6 py-3 border shadow-2xl flex items-center gap-3 animate-pulse ${
-        formScore < 75 || warning ? 'bg-rose-950/80 border-rose-500/80 text-rose-200' : 'border-cyan-500/40 text-slate-100'
-      }`}>
-        {formScore < 75 || warning ? (
-          <Octagon className="w-5 h-5 text-rose-400 fill-rose-500/20" />
-        ) : (
-          <ShieldCheck className="w-5 h-5 text-cyan-400" />
+      {/* Center Stack: Dynamic Instruction Banner & Speech Conversation Toast */}
+      <div className="self-center flex flex-col items-center gap-3">
+        {/* Dynamic Speech Conversation Toast Bubble */}
+        {speechBubble && (
+          <div className="glass-card bg-slate-900/95 border border-cyan-500/60 p-3.5 rounded-2xl shadow-2xl max-w-md text-xs space-y-1.5 animate-bounce pointer-events-auto">
+            <div className="flex items-center gap-1.5 text-cyan-300 font-bold">
+              <Mic className="w-3.5 h-3.5 text-cyan-400" />
+              <span>You: "{speechBubble.userText}"</span>
+            </div>
+            <div className="flex items-start gap-1.5 text-slate-100 font-semibold pt-1 border-t border-slate-800">
+              <Volume2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+              <span>FitTrack AI: "{speechBubble.aiText}"</span>
+            </div>
+          </div>
         )}
-        <div className="flex flex-col">
-          {warning && <span className="text-[10px] font-bold text-rose-400 uppercase tracking-widest">⚠️ {warning}</span>}
-          <span className="text-sm font-extrabold tracking-wide">
-            {instruction}
-          </span>
+
+        {/* Dynamic Form Instruction Banner */}
+        <div className={`glass-card rounded-2xl px-6 py-3 border shadow-2xl flex items-center gap-3 animate-pulse ${
+          formScore < 75 || warning ? 'bg-rose-950/80 border-rose-500/80 text-rose-200' : 'border-cyan-500/40 text-slate-100'
+        }`}>
+          {formScore < 75 || warning ? (
+            <Octagon className="w-5 h-5 text-rose-400 fill-rose-500/20" />
+          ) : (
+            <ShieldCheck className="w-5 h-5 text-cyan-400" />
+          )}
+          <div className="flex flex-col">
+            {warning && <span className="text-[10px] font-bold text-rose-400 uppercase tracking-widest">⚠️ {warning}</span>}
+            <span className="text-sm font-extrabold tracking-wide">
+              {instruction}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -104,7 +139,21 @@ export const CameraHUD = ({
 
         {/* Control Buttons */}
         <div className="glass-card p-2 rounded-2xl border border-slate-700/60 shadow-2xl flex items-center gap-2">
-          {/* END TASK BUTTON (🛑 Obvious End Task Button) */}
+          {/* AI Natural Voice Assistant Mic Button */}
+          <button
+            onClick={onToggleAssistant}
+            className={`px-3 py-2.5 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 ${
+              isAssistantListening
+                ? 'bg-rose-600 text-white shadow-lg shadow-rose-600/40 border border-rose-400 animate-pulse'
+                : 'bg-slate-800 text-slate-300 hover:text-white border border-slate-700'
+            }`}
+            title="AI Natural Voice Conversation"
+          >
+            <Mic className={`w-4 h-4 ${isAssistantListening ? 'text-white' : 'text-cyan-400'}`} />
+            <span className="hidden sm:inline">{isAssistantListening ? 'Listening...' : 'AI Voice'}</span>
+          </button>
+
+          {/* END TASK BUTTON */}
           <button
             onClick={onEndTaskClick}
             className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs shadow-lg shadow-rose-600/30 transition flex items-center gap-1.5 border border-rose-400/40"
@@ -151,3 +200,4 @@ export const CameraHUD = ({
     </div>
   );
 };
+
