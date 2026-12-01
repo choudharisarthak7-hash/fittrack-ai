@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { Settings as SettingsIcon, Volume2, Shield, Bell } from 'lucide-react';
+import { useLanguage } from '../utils/i18n';
 
 export const Settings = () => {
+  const { t } = useLanguage();
   const [voiceCoach, setVoiceCoach] = useState(true);
   const [skeletonGlow, setSkeletonGlow] = useState(true);
 
@@ -10,14 +12,14 @@ export const Settings = () => {
       <div className="glass-card rounded-3xl p-6 md:p-8 border border-slate-800 space-y-6">
         <div className="flex items-center gap-3">
           <SettingsIcon className="w-6 h-6 text-cyan-400" />
-          <h1 className="text-2xl font-extrabold text-white">Platform Settings</h1>
+          <h1 className="text-2xl font-extrabold text-white">{t('platform_settings')}</h1>
         </div>
 
         <div className="space-y-4 divide-y divide-slate-800">
           <div className="pt-4 flex items-center justify-between">
             <div>
-              <strong className="text-sm font-bold text-white block">AI Voice Coach Feedback</strong>
-              <span className="text-xs text-slate-400">Spoken rep counts, form tips, and position alerts during workout.</span>
+              <strong className="text-sm font-bold text-white block">{t('voice_coach_setting_title')}</strong>
+              <span className="text-xs text-slate-400">{t('voice_coach_setting_desc')}</span>
             </div>
             <input
               type="checkbox"
@@ -29,8 +31,8 @@ export const Settings = () => {
 
           <div className="pt-4 flex items-center justify-between">
             <div>
-              <strong className="text-sm font-bold text-white block">High-Visibility Skeleton Overlay</strong>
-              <span className="text-xs text-slate-400">Color-code skeletal joints green/red in real time.</span>
+              <strong className="text-sm font-bold text-white block">{t('skeleton_glow_setting_title')}</strong>
+              <span className="text-xs text-slate-400">{t('skeleton_glow_setting_desc')}</span>
             </div>
             <input
               type="checkbox"

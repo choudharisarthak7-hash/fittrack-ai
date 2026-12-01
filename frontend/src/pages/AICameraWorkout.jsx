@@ -13,7 +13,7 @@ import {
 import { voiceCoach } from '../utils/voiceCoach';
 import { voiceAssistant } from '../utils/voiceAssistant';
 import { useLanguage, TRANSLATIONS } from '../utils/i18n';
-import { AlertCircle, Octagon } from 'lucide-react';
+import { AlertCircle, Octagon, Camera, RefreshCw } from 'lucide-react';
 
 export const AICameraWorkout = () => {
   const [searchParams] = useSearchParams();
@@ -143,33 +143,62 @@ export const AICameraWorkout = () => {
     setCameraError('');
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
-        audio: false,
-      });
+      let stream = null;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+          audio: false,
+        });
+      } catch (e1) {
+        console.warn('Ideal video constraints failed, trying fallback video constraints...', e1);
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: false,
+        });
+      }
 
       if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.onloadedmetadata = () => {
-          videoRef.current.play();
+        const video = videoRef.current;
+        video.srcObject = stream;
+
+        let initialized = false;
+        const onVideoReady = () => {
+          if (initialized) return;
+          initialized = true;
+          video.play().catch((e) => console.warn('Video play catch:', e));
           updateCameraState('DETECTING_PERSON');
           setStatusLabel(t('detecting_person'));
           setInstruction(t('please_stand_in_frame'));
           initMediaPipePose();
         };
+
+        if (video.readyState >= 1) {
+          onVideoReady();
+        } else {
+          video.onloadedmetadata = onVideoReady;
+          video.onloadeddata = onVideoReady;
+        }
       }
     } catch (err) {
       console.error('Camera Access Error:', err);
       updateCameraState('CAMERA_OFF');
-      setCameraError(t('camera_permission_required'));
+      setCameraError(
+        err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError'
+          ? t('camera_perm_denied')
+          : err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError'
+          ? t('camera_not_found')
+          : err.name === 'NotReadableError' || err.name === 'TrackStartError'
+          ? t('camera_in_use')
+          : t('camera_permission_required')
+      );
     }
   };
 
   const initMediaPipePose = () => {
     try {
-      const PoseClass = Pose || window.Pose;
+      const PoseClass = Pose || (typeof window !== 'undefined' && window.Pose);
       if (!PoseClass) {
-        setCameraError(t('camera_permission_required'));
+        console.warn('MediaPipe Pose class missing');
         return;
       }
 
@@ -190,7 +219,6 @@ export const AICameraWorkout = () => {
       startFrameLoop();
     } catch (err) {
       console.error('Failed to initialize MediaPipe Pose landmarker', err);
-      setCameraError(t('camera_permission_required'));
     }
   };
 
@@ -256,7 +284,6 @@ export const AICameraWorkout = () => {
 
     setLandmarks(lms);
 
-    // Buffer landmarks for Bad Rep Replay
     if (cameraStateRef.current === 'EXERCISE_ACTIVE') {
       if (repFrameBufferRef.current.length > 120) {
         repFrameBufferRef.current.shift();
@@ -375,7 +402,7 @@ export const AICameraWorkout = () => {
 
   const handleInvalidRep = (analysis, warnMsg, instMsg) => {
     const repNum = repsRef.current + invalidRepsRef.current + 1;
-    const reasonText = warnMsg || instMsg || "Required joint depth or posture angle threshold not met";
+    const reasonText = warnMsg || instMsg || t('invalid_rep_default_reason');
     
     const badRepObj = {
       repNumber: repNum,
@@ -398,7 +425,7 @@ export const AICameraWorkout = () => {
     });
 
     voiceCoach.playAlertSound();
-    voiceCoach.speakFormWarning(`Invalid rep ${repNum}. ${reasonText}`, languageRef.current);
+    voiceCoach.speakFormWarning(`${t('invalid_rep_spoken')} ${repNum}. ${reasonText}`, languageRef.current);
     voiceEventRef.current = `INSTRUCTION: ${analysis.warning || 'INVALID_REP'}`;
     lastEventRef.current = `INVALID_REP_${invalidRepsRef.current + 1}`;
   };
@@ -485,7 +512,6 @@ export const AICameraWorkout = () => {
     setIsReplayModalOpen(true);
   };
 
-  // Natural Voice Conversation Intent Handler
   const handleVoiceIntent = (intent, userText) => {
     const lang = languageRef.current;
     const remaining = Math.max(0, targetRepsRef.current - repsRef.current);
@@ -516,23 +542,23 @@ export const AICameraWorkout = () => {
       if (isFormCorrectRef.current) {
         aiText = lang === 'hi' ? `आपकी फॉर्म बहुत अच्छी है (${formScoreRef.current}%)। ऐसे ही करते रहें!` : (lang === 'mr' ? `तुमची फॉर्म उत्तम आहे (${formScoreRef.current}%).` : `Your form is excellent (${formScoreRef.current}%). Keep your posture locked and back straight!`);
       } else {
-        aiText = `Form Warning: ${instructionRef.current}`;
+        aiText = `${t('form_warning_prefix')}: ${instructionRef.current}`;
       }
     } else if (intent === 'STOP_WORKOUT') {
       aiText = lang === 'hi' ? "वर्कआउट रोका जा रहा है।" : (lang === 'mr' ? "वर्कआउट थांबवले आहे." : "Okay. Stopping your workout session now.");
       handleWorkoutComplete(repsRef.current, invalidRepsRef.current, formScoreRef.current);
     } else if (intent === 'PAUSE_WORKOUT') {
-      aiText = "Pausing workout.";
+      aiText = t('pausing_workout');
       togglePause();
     } else if (intent === 'RESUME_WORKOUT') {
-      aiText = "Resuming workout.";
+      aiText = t('resuming_workout');
       togglePause();
     } else if (intent === 'REPLAY_BAD_REP') {
       if (lastBadRepRef.current) {
-        aiText = "Opening bad rep motion replay now.";
+        aiText = t('opening_replay');
         handleOpenBadRepReplay(lastBadRepRef.current);
       } else {
-        aiText = "No bad rep available to replay.";
+        aiText = t('no_bad_rep_replay');
       }
     }
 
@@ -561,10 +587,30 @@ export const AICameraWorkout = () => {
     <div ref={containerRef} className="relative w-full h-[calc(100vh-100px)] min-h-[500px] bg-slate-950 rounded-3xl overflow-hidden border border-slate-800 shadow-2xl flex items-center justify-center">
       <video
         ref={videoRef}
+        autoPlay
         playsInline
         muted
         className="absolute inset-0 w-full h-full object-cover transform -scale-x-100 opacity-90"
       />
+
+      {cameraError && (
+        <div className="absolute inset-0 z-40 bg-slate-950/95 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center space-y-4 pointer-events-auto">
+          <div className="w-16 h-16 rounded-3xl bg-rose-950/80 text-rose-400 border border-rose-800 flex items-center justify-center shadow-xl">
+            <Camera className="w-8 h-8" />
+          </div>
+          <div className="space-y-1 max-w-md">
+            <h3 className="text-xl font-black text-white">{t('camera_access_required')}</h3>
+            <p className="text-xs text-rose-300 font-semibold">{cameraError}</p>
+          </div>
+          <button
+            onClick={startCameraPipeline}
+            className="px-6 py-3 rounded-2xl bg-cyan-600 hover:bg-cyan-500 text-white font-extrabold text-xs shadow-lg shadow-cyan-600/30 transition flex items-center gap-2 active:scale-95"
+          >
+            <RefreshCw className="w-4 h-4" />
+            <span>{t('retry_camera_access')}</span>
+          </button>
+        </div>
+      )}
 
       <SkeletonOverlay
         landmarks={landmarks}
@@ -610,7 +656,7 @@ export const AICameraWorkout = () => {
               <Octagon className="w-6 h-6 fill-rose-500/20" />
             </div>
             <h3 className="text-xl font-black text-white">{t('end_task')}</h3>
-            <p className="text-xs text-slate-300">Are you sure you want to end your active training task?</p>
+            <p className="text-xs text-slate-300">{t('end_task_confirm_question')}</p>
             <div className="grid grid-cols-2 gap-3 pt-2">
               <button
                 onClick={() => setShowEndTaskModal(false)}

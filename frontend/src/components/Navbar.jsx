@@ -23,7 +23,7 @@ export const Navbar = () => {
             {t('app_title')}
           </span>
           <span className="hidden sm:inline-block ml-2 text-xs font-semibold text-cyan-400 bg-cyan-950/60 border border-cyan-800/60 px-2 py-0.5 rounded-full">
-            Diploma Edition
+            {t('diploma_edition')}
           </span>
         </div>
       </div>

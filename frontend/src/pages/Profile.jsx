@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage, GOAL_KEY_MAP } from '../utils/i18n';
 import { User, Save, CheckCircle2, AlertCircle } from 'lucide-react';
 
 export const Profile = () => {
   const { user, updateUserProfile } = useAuth();
+  const { t } = useLanguage();
 
   const [formData, setFormData] = useState({
     full_name: user?.full_name || '',
@@ -28,7 +30,7 @@ export const Profile = () => {
     });
     setSubmitting(false);
     if (res.success) {
-      setMessage('Profile updated successfully!');
+      setMessage(t('profile_updated_success'));
     }
   };
 
@@ -55,7 +57,7 @@ export const Profile = () => {
         <form onSubmit={handleSubmit} className="space-y-5">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Full Name</label>
+              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">{t('full_name')}</label>
               <input
                 type="text"
                 value={formData.full_name}
@@ -64,7 +66,7 @@ export const Profile = () => {
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Age</label>
+              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">{t('age')}</label>
               <input
                 type="number"
                 value={formData.age}
@@ -76,7 +78,7 @@ export const Profile = () => {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Height (cm)</label>
+              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">{t('height_cm')}</label>
               <input
                 type="number"
                 value={formData.height}
@@ -85,7 +87,7 @@ export const Profile = () => {
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Weight (kg)</label>
+              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">{t('weight_kg')}</label>
               <input
                 type="number"
                 value={formData.weight}
@@ -96,7 +98,7 @@ export const Profile = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Fitness Goal</label>
+            <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">{t('fitness_goal')}</label>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
               {['Weight Gain', 'Weight Loss', 'Muscle Building', 'General Workout'].map((g) => (
                 <button
@@ -107,7 +109,7 @@ export const Profile = () => {
                     formData.fitness_goal === g ? 'bg-cyan-600 text-white border-cyan-500' : 'bg-slate-800 text-slate-400 border-slate-700'
                   }`}
                 >
-                  {g}
+                  {t(GOAL_KEY_MAP[g] || g)}
                 </button>
               ))}
             </div>
@@ -119,7 +121,7 @@ export const Profile = () => {
             className="w-full py-3.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-extrabold text-sm shadow-lg shadow-cyan-500/25 transition flex items-center justify-center gap-2"
           >
             <Save className="w-4 h-4" />
-            <span>{submitting ? 'Updating...' : 'Save Profile Changes'}</span>
+            <span>{submitting ? t('updating') : t('save_profile_changes')}</span>
           </button>
         </form>
       </div>

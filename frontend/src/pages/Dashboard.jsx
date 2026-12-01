@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage, GOAL_KEY_MAP, BMI_CATEGORY_KEY_MAP } from '../utils/i18n';
 import {
   Flame,
   Trophy,
@@ -28,6 +29,7 @@ import {
 
 export const Dashboard = () => {
   const { user, refreshUser } = useAuth();
+  const { t, td } = useLanguage();
   const navigate = useNavigate();
 
   const [summary, setSummary] = useState(null);
@@ -68,7 +70,7 @@ export const Dashboard = () => {
       <div className="flex items-center justify-center min-h-[60vh]">
         <div className="flex flex-col items-center gap-3">
           <div className="w-10 h-10 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin"></div>
-          <p className="text-xs text-slate-400 font-semibold">Loading FitTrack AI Engine...</p>
+          <p className="text-xs text-slate-400 font-semibold">{t('loading_engine')}</p>
         </div>
       </div>
     );
@@ -85,14 +87,14 @@ export const Dashboard = () => {
           <div>
             <div className="flex items-center gap-3">
               <h1 className="text-2xl md:text-3xl font-extrabold text-white">
-                Welcome back, <span className="text-cyan-400">{user.full_name}</span>!
+                {t('welcome_back')}, <span className="text-cyan-400">{user.full_name}</span>!
               </h1>
               <span className="text-xs font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 px-3 py-1 rounded-full">
-                {user.fitness_goal}
+                {t(GOAL_KEY_MAP[user.fitness_goal] || user.fitness_goal)}
               </span>
             </div>
             <p className="text-sm text-slate-400 mt-2">
-              You are on a <strong className="text-orange-400">{user.streak} day streak</strong>! Ready for today's AI workout?
+              {t('you_are_on_a')} <strong className="text-orange-400">{user.streak} {t('day_streak_lowercase')}</strong>{t('ready_for_workout')}
             </p>
           </div>
 
@@ -101,7 +103,7 @@ export const Dashboard = () => {
             className="px-6 py-3.5 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-extrabold text-sm shadow-xl shadow-cyan-500/25 transition flex items-center justify-center gap-2"
           >
             <Play className="w-4 h-4 fill-white" />
-            <span>Generate & Start Workout</span>
+            <span>{t('generate_start_workout')}</span>
           </button>
         </div>
       </div>
@@ -111,40 +113,40 @@ export const Dashboard = () => {
         {/* Weight Card */}
         <div className="glass-card rounded-2xl p-5 border border-slate-800 hover:border-cyan-500/40 transition">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Current Weight</span>
+            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">{t('current_weight')}</span>
             <Activity className="w-5 h-5 text-cyan-400" />
           </div>
           <div className="mt-3">
             <span className="text-3xl font-black text-white">{user.weight}</span>
-            <span className="text-sm font-semibold text-slate-400 ml-1">kg</span>
+            <span className="text-sm font-semibold text-slate-400 ml-1">{t('kg_unit')}</span>
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">Height: {user.height} cm</p>
+          <p className="text-[11px] text-slate-500 mt-1">{t('height_label')}: {user.height} {t('cm_unit')}</p>
         </div>
 
         {/* BMI Card */}
         <div className="glass-card rounded-2xl p-5 border border-slate-800 hover:border-cyan-500/40 transition">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">BMI Index</span>
+            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">{t('bmi_index')}</span>
             <Zap className="w-5 h-5 text-amber-400" />
           </div>
           <div className="mt-3 flex items-baseline gap-2">
             <span className="text-3xl font-black text-white">{bmi}</span>
             <span className="text-xs font-bold text-emerald-400 px-2 py-0.5 bg-emerald-500/10 rounded-full border border-emerald-500/20">
-              {bmiCategory}
+              {t(BMI_CATEGORY_KEY_MAP[bmiCategory] || bmiCategory)}
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">Healthy Range: 18.5 - 24.9</p>
+          <p className="text-[11px] text-slate-500 mt-1">{t('healthy_range')}</p>
         </div>
 
         {/* Water Intake Card */}
         <div className="glass-card rounded-2xl p-5 border border-slate-800 hover:border-cyan-500/40 transition relative group">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Daily Water</span>
+            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">{t('daily_water')}</span>
             <Droplets className="w-5 h-5 text-blue-400" />
           </div>
           <div className="mt-3">
             <span className="text-3xl font-black text-white">{user.water_ml}</span>
-            <span className="text-sm font-semibold text-slate-400 ml-1">/ {user.water_target} ml</span>
+            <span className="text-sm font-semibold text-slate-400 ml-1">/ {user.water_target} {t('ml_unit')}</span>
           </div>
           <div className="mt-3 flex items-center justify-between">
             <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden mr-2">
@@ -157,7 +159,7 @@ export const Dashboard = () => {
               onClick={handleQuickAddWater}
               disabled={waterAdding}
               className="p-1.5 rounded-lg bg-blue-600/30 hover:bg-blue-600 text-blue-300 transition"
-              title="Add 250ml"
+              title={t('add_250ml')}
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
@@ -170,14 +172,14 @@ export const Dashboard = () => {
           className="glass-card rounded-2xl p-5 border border-slate-800 hover:border-cyan-500/40 transition cursor-pointer"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Sleep Tracker</span>
+            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">{t('sleep_tracker')}</span>
             <Moon className="w-5 h-5 text-purple-400" />
           </div>
           <div className="mt-3">
             <span className="text-3xl font-black text-white">{user.sleep_hrs}</span>
-            <span className="text-sm font-semibold text-slate-400 ml-1">/ {user.sleep_target} hrs</span>
+            <span className="text-sm font-semibold text-slate-400 ml-1">/ {user.sleep_target} {t('hrs_unit')}</span>
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">Optimal Recovery</p>
+          <p className="text-[11px] text-slate-500 mt-1">{t('optimal_recovery')}</p>
         </div>
 
         {/* Calories Card */}
@@ -186,14 +188,14 @@ export const Dashboard = () => {
           className="glass-card rounded-2xl p-5 border border-slate-800 hover:border-cyan-500/40 transition cursor-pointer"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Calories Burned</span>
+            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">{t('calories_burned')}</span>
             <Flame className="w-5 h-5 text-orange-400" />
           </div>
           <div className="mt-3">
             <span className="text-3xl font-black text-white">{user.calories_burned}</span>
-            <span className="text-sm font-semibold text-slate-400 ml-1">kcal</span>
+            <span className="text-sm font-semibold text-slate-400 ml-1">{t('kcal_unit')}</span>
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">Goal: {user.calorie_target} kcal</p>
+          <p className="text-[11px] text-slate-500 mt-1">{t('goal_label')}: {user.calorie_target} {t('kcal_unit')}</p>
         </div>
       </div>
 
@@ -205,15 +207,15 @@ export const Dashboard = () => {
             <div>
               <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
                 <TrendingUp className="w-5 h-5 text-cyan-400" />
-                <span>Weekly Calorie & Activity Progress</span>
+                <span>{t('weekly_calorie_progress')}</span>
               </h3>
-              <p className="text-xs text-slate-400">Calories burned over the last 7 days</p>
+              <p className="text-xs text-slate-400">{t('calories_last_7_days')}</p>
             </div>
             <button 
               onClick={() => navigate('/progress')}
               className="text-xs font-bold text-cyan-400 hover:underline flex items-center gap-1"
             >
-              View Full Analytics <ArrowRight className="w-3 h-3" />
+              {t('view_full_analytics')} <ArrowRight className="w-3 h-3" />
             </button>
           </div>
 
@@ -227,7 +229,7 @@ export const Dashboard = () => {
                     <stop offset="95%" stopColor="#06b6d4" stopOpacity={0}/>
                   </linearGradient>
                 </defs>
-                <XAxis dataKey="day" stroke="#64748b" fontSize={12} tickLine={false} />
+                <XAxis dataKey="day" stroke="#64748b" fontSize={12} tickLine={false} tickFormatter={(val) => td(val)} />
                 <YAxis stroke="#64748b" fontSize={12} tickLine={false} />
                 <Tooltip
                   contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '12px', color: '#fff' }}
@@ -246,8 +248,8 @@ export const Dashboard = () => {
                 <Sparkles className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base font-extrabold text-white">AI Coach Insights</h3>
-                <p className="text-xs text-slate-400">Tailored to {user.fitness_goal}</p>
+                <h3 className="text-base font-extrabold text-white">{t('ai_coach_insights')}</h3>
+                <p className="text-xs text-slate-400">{t('tailored_to')} {t(GOAL_KEY_MAP[user.fitness_goal] || user.fitness_goal)}</p>
               </div>
             </div>
 
@@ -255,7 +257,7 @@ export const Dashboard = () => {
               {(summary?.ai_recommendations || []).map((tip, i) => (
                 <div key={i} className="p-3.5 rounded-xl bg-slate-800/60 border border-slate-700/60 flex items-start gap-3">
                   <CheckCircle2 className="w-4 h-4 text-cyan-400 flex-shrink-0 mt-0.5" />
-                  <p className="text-xs text-slate-300 leading-relaxed">{tip}</p>
+                  <p className="text-xs text-slate-300 leading-relaxed">{td(tip)}</p>
                 </div>
               ))}
             </div>
@@ -265,7 +267,7 @@ export const Dashboard = () => {
             onClick={() => navigate('/diet')}
             className="w-full py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold transition flex items-center justify-center gap-2"
           >
-            <span>View Goal Diet Plan</span>
+            <span>{t('view_goal_diet_plan')}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>
@@ -278,24 +280,24 @@ export const Dashboard = () => {
           <div className="flex items-center justify-between">
             <h3 className="text-base font-extrabold text-white flex items-center gap-2">
               <Dumbbell className="w-5 h-5 text-cyan-400" />
-              <span>Today's Target Workout</span>
+              <span>{t('todays_target_workout')}</span>
             </h3>
             <span className="text-xs font-bold text-slate-400 bg-slate-800 px-3 py-1 rounded-full border border-slate-700">
-              30 Min
+              {t('min_30')}
             </span>
           </div>
 
           <div className="p-5 rounded-2xl bg-gradient-to-r from-cyan-950/60 to-blue-950/60 border border-cyan-800/60 flex items-center justify-between">
             <div>
-              <h4 className="text-lg font-black text-white">{summary?.today_workout_name || 'Beginner Full Body'}</h4>
-              <p className="text-xs text-slate-300 mt-1">5 Exercises • Estimated 350 kcal burn</p>
+              <h4 className="text-lg font-black text-white">{summary?.today_workout_name ? td(summary.today_workout_name) : t('beginner_full_body')}</h4>
+              <p className="text-xs text-slate-300 mt-1">{t('five_exercises_burn')}</p>
             </div>
             <button
               onClick={() => navigate('/workouts')}
               className="p-3.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs shadow-lg shadow-cyan-500/20 transition flex items-center gap-2"
             >
               <Play className="w-4 h-4 fill-slate-950" />
-              <span>Start</span>
+              <span>{t('start')}</span>
             </button>
           </div>
         </div>
@@ -304,22 +306,22 @@ export const Dashboard = () => {
         <div className="glass-card rounded-3xl p-6 border border-slate-800 space-y-4">
           <h3 className="text-base font-extrabold text-white flex items-center gap-2">
             <Trophy className="w-5 h-5 text-amber-400" />
-            <span>Recent Activity History</span>
+            <span>{t('recent_activity_history')}</span>
           </h3>
 
           {(summary?.recent_workouts || []).length === 0 ? (
             <div className="p-6 rounded-2xl bg-slate-800/40 text-center text-xs text-slate-400">
-              No recorded workouts yet. Click "Generate Workout" to perform your first AI camera workout!
+              {t('no_recorded_workouts')}
             </div>
           ) : (
             <div className="space-y-2.5">
               {(summary?.recent_workouts || []).map((w) => (
                 <div key={w.id} className="p-3.5 rounded-xl bg-slate-800/50 border border-slate-700/50 flex items-center justify-between text-xs">
                   <div>
-                    <strong className="text-slate-100 text-sm block">{w.workout_name}</strong>
-                    <span className="text-slate-400">{w.total_reps} reps • Form Score: <span className="text-cyan-400 font-bold">{w.avg_form_score}%</span></span>
+                    <strong className="text-slate-100 text-sm block">{td(w.workout_name)}</strong>
+                    <span className="text-slate-400">{w.total_reps} {t('reps_lowercase')} • {t('form_score')}: <span className="text-cyan-400 font-bold">{w.avg_form_score}%</span></span>
                   </div>
-                  <span className="font-extrabold text-orange-400">+{w.calories_burned} kcal</span>
+                  <span className="font-extrabold text-orange-400">+{w.calories_burned} {t('kcal_unit')}</span>
                 </div>
               ))}
             </div>

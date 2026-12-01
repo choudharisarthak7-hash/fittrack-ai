@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../utils/i18n';
 import { Flame, Plus } from 'lucide-react';
 
 export const CalorieTracker = () => {
   const { user, refreshUser } = useAuth();
+  const { t } = useLanguage();
   const [cals, setCals] = useState(250);
 
   const addCalories = async () => {
@@ -22,12 +24,12 @@ export const CalorieTracker = () => {
         <div className="inline-flex p-4 rounded-2xl bg-orange-500/20 text-orange-400 border border-orange-500/30">
           <Flame className="w-10 h-10" />
         </div>
-        <h1 className="text-3xl font-extrabold text-white">Calorie Counter</h1>
-        <p className="text-sm text-slate-400">Track active caloric expenditure from workouts and daily activity.</p>
+        <h1 className="text-3xl font-extrabold text-white">{t('calorie_counter')}</h1>
+        <p className="text-sm text-slate-400">{t('calorie_subtitle')}</p>
 
         <div className="py-6">
           <span className="text-5xl font-black text-white">{user?.calories_burned || 0}</span>
-          <span className="text-lg font-bold text-slate-400 ml-2">/ {user?.calorie_target || 2400} kcal</span>
+          <span className="text-lg font-bold text-slate-400 ml-2">/ {user?.calorie_target || 2400} {t('kcal_unit')}</span>
         </div>
 
         <div className="flex items-center justify-center gap-3">
@@ -42,7 +44,7 @@ export const CalorieTracker = () => {
             className="px-6 py-3 rounded-xl bg-orange-500 hover:bg-orange-400 text-slate-950 font-extrabold text-xs shadow-lg transition flex items-center gap-2"
           >
             <Plus className="w-4 h-4" />
-            <span>Add Calories</span>
+            <span>{t('add_calories')}</span>
           </button>
         </div>
       </div>

@@ -2,10 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage, GOAL_KEY_MAP } from '../utils/i18n';
 import { Dumbbell, Flame, Clock, Target, Layers, Play, Sparkles, Filter } from 'lucide-react';
 
 export const Workouts = () => {
   const { user } = useAuth();
+  const { t, td } = useLanguage();
   const navigate = useNavigate();
 
   const [workouts, setWorkouts] = useState([]);
@@ -38,12 +40,12 @@ export const Workouts = () => {
         <div>
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold uppercase tracking-wider text-cyan-400 bg-cyan-950 px-3 py-1 rounded-full border border-cyan-800">
-              AI Workout Generator
+              {t('ai_workout_generator')}
             </span>
             <Sparkles className="w-4 h-4 text-amber-400" />
           </div>
-          <h1 className="text-3xl font-extrabold text-white mt-2">Generate Your Customized Workout</h1>
-          <p className="text-sm text-slate-400 mt-1">Select from goal-optimized training routines. Click any workout to inspect details or start AI camera training.</p>
+          <h1 className="text-3xl font-extrabold text-white mt-2">{t('generate_custom_workout_title')}</h1>
+          <p className="text-sm text-slate-400 mt-1">{t('generate_custom_workout_desc')}</p>
         </div>
 
         <button
@@ -51,7 +53,7 @@ export const Workouts = () => {
           className="px-5 py-3 rounded-2xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs shadow-lg shadow-cyan-600/20 transition flex items-center gap-2"
         >
           <Sparkles className="w-4 h-4" />
-          <span>Regenerate Recommendations</span>
+          <span>{t('regenerate_recommendations')}</span>
         </button>
       </div>
 
@@ -68,7 +70,7 @@ export const Workouts = () => {
                 : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700 border border-slate-700'
             }`}
           >
-            {cat}
+            {t(GOAL_KEY_MAP[cat] || cat)}
           </button>
         ))}
       </div>
@@ -89,36 +91,36 @@ export const Workouts = () => {
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-extrabold bg-cyan-950 text-cyan-300 border border-cyan-800 px-2.5 py-0.5 rounded-full">
-                    {w.goal}
+                    {t(GOAL_KEY_MAP[w.goal] || w.goal)}
                   </span>
                   <span className="text-xs font-semibold text-slate-400 bg-slate-800 px-2.5 py-0.5 rounded-full">
-                    {w.difficulty}
+                    {td(w.difficulty)}
                   </span>
                 </div>
 
                 <h3 className="text-xl font-black text-white group-hover:text-cyan-400 transition">
-                  {w.name}
+                  {td(w.name)}
                 </h3>
                 <p className="text-xs text-slate-400 leading-relaxed line-clamp-2">
-                  {w.description}
+                  {td(w.description)}
                 </p>
 
                 <div className="grid grid-cols-2 gap-2 text-xs font-semibold text-slate-300 pt-2 border-t border-slate-800">
                   <div className="flex items-center gap-1.5">
                     <Clock className="w-4 h-4 text-cyan-400" />
-                    <span>{w.duration}</span>
+                    <span>{td(w.duration)}</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Flame className="w-4 h-4 text-orange-400" />
-                    <span>{w.estimated_calories} kcal</span>
+                    <span>{w.estimated_calories} {t('kcal_unit')}</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Layers className="w-4 h-4 text-purple-400" />
-                    <span>{w.exercise_count} Exercises</span>
+                    <span>{w.exercise_count} {t('exercises_count_label')}</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Dumbbell className="w-4 h-4 text-emerald-400" />
-                    <span className="truncate">{w.equipment}</span>
+                    <span className="truncate">{td(w.equipment)}</span>
                   </div>
                 </div>
 
@@ -126,14 +128,14 @@ export const Workouts = () => {
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   {(w.target_muscles || []).map((m, idx) => (
                     <span key={idx} className="text-[10px] font-bold text-slate-400 bg-slate-800/60 px-2 py-0.5 rounded border border-slate-700/60">
-                      {m}
+                      {td(m)}
                     </span>
                   ))}
                 </div>
               </div>
 
               <button className="w-full py-3 rounded-xl bg-slate-800 group-hover:bg-gradient-to-r group-hover:from-cyan-500 group-hover:to-blue-600 text-slate-200 group-hover:text-white font-extrabold text-xs transition flex items-center justify-center gap-2">
-                <span>View Details & Exercises</span>
+                <span>{t('view_details_exercises')}</span>
                 <Play className="w-3.5 h-3.5 fill-current" />
               </button>
             </div>

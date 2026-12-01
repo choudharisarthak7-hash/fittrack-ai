@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../utils/i18n';
 import { Activity, Mail, Lock, ArrowRight, AlertCircle, Sparkles } from 'lucide-react';
 
 export const Login = () => {
   const navigate = useNavigate();
   const { login, authError } = useAuth();
+  const { t } = useLanguage();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -41,8 +43,8 @@ export const Login = () => {
           <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-tr from-cyan-500 to-blue-600 mb-4 shadow-lg shadow-cyan-500/25">
             <Activity className="w-8 h-8 text-white" />
           </div>
-          <h1 className="text-3xl font-extrabold text-white tracking-tight">Welcome Back</h1>
-          <p className="text-sm text-slate-400 mt-2">Sign in to resume your AI workout tracking</p>
+          <h1 className="text-3xl font-extrabold text-white tracking-tight">{t('login_title')}</h1>
+          <p className="text-sm text-slate-400 mt-2">{t('login_subtitle')}</p>
         </div>
 
         {authError && (
@@ -55,7 +57,7 @@ export const Login = () => {
         {/* Demo Login Banner */}
         <div className="mb-6 p-4 rounded-2xl bg-cyan-950/60 border border-cyan-800/60 flex items-center justify-between">
           <div>
-            <span className="text-xs font-bold text-cyan-300 block">Quick Demo Account</span>
+            <span className="text-xs font-bold text-cyan-300 block">{t('quick_demo_account')}</span>
             <span className="text-[11px] text-slate-400">demo@fittrack.ai</span>
           </div>
           <button
@@ -64,13 +66,13 @@ export const Login = () => {
             className="px-3.5 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-xs shadow-md transition flex items-center gap-1.5"
           >
             <Sparkles className="w-3.5 h-3.5 fill-slate-950" />
-            <span>1-Click Login</span>
+            <span>{t('one_click_login')}</span>
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5">
           <div>
-            <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Email Address</label>
+            <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">{t('email_address')}</label>
             <div className="relative">
               <Mail className="w-5 h-5 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
               <input
@@ -85,7 +87,7 @@ export const Login = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Password</label>
+            <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">{t('password')}</label>
             <div className="relative">
               <Lock className="w-5 h-5 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
               <input
@@ -104,15 +106,15 @@ export const Login = () => {
             disabled={submitting}
             className="w-full py-3.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-extrabold text-sm shadow-xl shadow-cyan-500/25 transition flex items-center justify-center gap-2"
           >
-            {submitting ? 'Authenticating...' : 'Sign In'}
+            {submitting ? t('authenticating') : t('sign_in')}
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>
 
         <p className="text-center text-xs text-slate-400 mt-6">
-          Don't have an account?{' '}
+          {t('no_account')}{' '}
           <Link to="/register" className="text-cyan-400 font-bold hover:underline">
-            Register Now
+            {t('register_now')}
           </Link>
         </p>
       </div>

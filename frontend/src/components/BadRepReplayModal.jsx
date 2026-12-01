@@ -6,8 +6,10 @@ import { PerspectiveCamera, OrbitControls } from '@react-three/drei';
 import { ExerciseEnvironment } from './3d/ExerciseEnvironment';
 import { ThreeErrorBoundary } from './3d/ThreeErrorBoundary';
 import { EXERCISE_CARD_DATA } from '../utils/exerciseData';
+import { useLanguage } from '../utils/i18n';
 
 export const BadRepReplayModal = ({ badRep, isOpen, onClose }) => {
+  const { t, td } = useLanguage();
   if (!isOpen || !badRep) return null;
 
   const [currentFrameIndex, setCurrentFrameIndex] = useState(0);
@@ -107,10 +109,10 @@ export const BadRepReplayModal = ({ badRep, isOpen, onClose }) => {
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-xl font-extrabold text-white">
-                  Replay Bad Rep #{badRep.repNumber} ({badRep.exercise})
+                  {t('replay_bad_rep_title')}{badRep.repNumber} ({td(badRep.exercise)})
                 </h2>
                 <span className="text-[10px] font-extrabold bg-rose-950 text-rose-400 border border-rose-800 px-2.5 py-0.5 rounded-full">
-                  INVALID FORM
+                  {t('invalid_form_badge')}
                 </span>
               </div>
               <p className="text-xs text-rose-300 mt-0.5 font-semibold">
@@ -131,10 +133,10 @@ export const BadRepReplayModal = ({ badRep, isOpen, onClose }) => {
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs font-bold text-slate-300">
               <span className="flex items-center gap-1.5 text-rose-400">
-                <Target className="w-4 h-4" /> Recorded Bad Rep Motion
+                <Target className="w-4 h-4" /> {t('recorded_bad_rep_motion')}
               </span>
               <span className="font-mono text-[11px] text-slate-400">
-                Frame {currentFrameIndex + 1} / {totalFrames}
+                {t('frame_label')} {currentFrameIndex + 1} / {totalFrames}
               </span>
             </div>
 
@@ -147,10 +149,10 @@ export const BadRepReplayModal = ({ badRep, isOpen, onClose }) => {
               />
 
               <div className="absolute top-3 left-3 bg-slate-900/90 backdrop-blur-md px-3 py-1.5 rounded-xl border border-slate-800 text-xs font-mono font-extrabold text-slate-200 shadow-lg">
-                <span>Angle: </span>
+                <span>{t('angle_label')} </span>
                 <span className="text-rose-400">{badRep.jointAngle}°</span>
                 <span className="text-slate-500 mx-1">/</span>
-                <span className="text-emerald-400">{badRep.targetAngle}° Target</span>
+                <span className="text-emerald-400">{badRep.targetAngle}° {t('target_label')}</span>
               </div>
             </div>
           </div>
@@ -158,10 +160,10 @@ export const BadRepReplayModal = ({ badRep, isOpen, onClose }) => {
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs font-bold text-slate-300">
               <span className="flex items-center gap-1.5 text-emerald-400">
-                <ShieldCheck className="w-4 h-4" /> Correct 3D Form Reference
+                <ShieldCheck className="w-4 h-4" /> {t('correct_3d_reference')}
               </span>
               <span className="text-[11px] font-extrabold text-cyan-400 bg-cyan-950 px-2 py-0.5 rounded border border-cyan-800">
-                TARGET POSE
+                {t('target_pose_badge')}
               </span>
             </div>
 
@@ -189,7 +191,7 @@ export const BadRepReplayModal = ({ badRep, isOpen, onClose }) => {
               className="p-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold transition flex items-center gap-1.5 text-xs shadow-md"
             >
               {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
-              <span>{isPlaying ? 'Pause Replay' : 'Play Replay'}</span>
+              <span>{isPlaying ? t('pause_replay') : t('play_replay')}</span>
             </button>
 
             <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
@@ -222,15 +224,15 @@ export const BadRepReplayModal = ({ badRep, isOpen, onClose }) => {
         <div className="bg-slate-800/60 p-4 rounded-2xl border border-slate-700/60 space-y-2 text-xs">
           <h4 className="font-extrabold text-white text-sm flex items-center gap-2">
             <Target className="w-4 h-4 text-cyan-400" />
-            <span>Form Correction Instructions</span>
+            <span>{t('form_correction_instructions')}</span>
           </h4>
           <p className="text-slate-300 leading-relaxed">
-            <strong className="text-rose-400">What went wrong:</strong> {badRep.reason}. During your rep, the detected joint angle reached <span className="text-rose-400 font-extrabold">{badRep.jointAngle}°</span>, which did not satisfy the required <span className="text-emerald-400 font-extrabold">{badRep.targetAngle}°</span> form threshold.
+            <strong className="text-rose-400">{t('what_went_wrong')}</strong> {badRep.reason}. {t('bad_rep_explanation_1')} <span className="text-rose-400 font-extrabold">{badRep.jointAngle}°</span>, {t('bad_rep_explanation_2')} <span className="text-emerald-400 font-extrabold">{badRep.targetAngle}°</span> {t('bad_rep_explanation_3')}
           </p>
           <div className="pt-1 flex flex-wrap gap-2">
             {cardData.instructions.map((inst, idx) => (
               <span key={idx} className="bg-slate-900 text-slate-300 px-3 py-1 rounded-xl border border-slate-800 font-semibold">
-                ✓ {inst}
+                ✓ {td(inst)}
               </span>
             ))}
           </div>
@@ -241,7 +243,7 @@ export const BadRepReplayModal = ({ badRep, isOpen, onClose }) => {
             onClick={onClose}
             className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 text-white font-extrabold text-xs shadow-lg transition"
           >
-            Got It! Continue Workout
+            {t('got_it_continue')}
           </button>
         </div>
       </div>

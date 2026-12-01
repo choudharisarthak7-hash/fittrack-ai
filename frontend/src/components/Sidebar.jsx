@@ -36,7 +36,7 @@ export const Sidebar = () => {
     <aside className="w-64 bg-slate-900 border-r border-slate-800 p-4 flex flex-col justify-between hidden md:flex min-h-[calc(100vh-65px)]">
       <div className="space-y-1.5">
         <div className="px-3 py-2 text-xs font-bold text-slate-500 uppercase tracking-wider">
-          Main Menu
+          {t('main_menu')}
         </div>
 
         {NAV_ITEMS.map((item) => {
@@ -68,8 +68,8 @@ export const Sidebar = () => {
       </div>
 
       <div className="bg-slate-800/50 border border-slate-700/50 rounded-xl p-3.5 text-center">
-        <p className="text-xs font-semibold text-slate-300">FitTrack AI v1.0</p>
-        <p className="text-[11px] text-slate-500 mt-0.5">MediaPipe & i18n Engine</p>
+        <p className="text-xs font-semibold text-slate-300">{t('app_version')}</p>
+        <p className="text-[11px] text-slate-500 mt-0.5">{t('engine_tagline')}</p>
       </div>
     </aside>
   );

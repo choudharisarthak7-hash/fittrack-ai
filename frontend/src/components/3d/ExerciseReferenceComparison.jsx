@@ -9,8 +9,10 @@ import { ExerciseEnvironment } from './ExerciseEnvironment';
 import { ExerciseEquipment } from './ExerciseEquipment';
 import { ExerciseAngleOverlay } from './ExerciseAngleOverlay';
 import { ThreeErrorBoundary } from './ThreeErrorBoundary';
+import { useLanguage } from '../../utils/i18n';
 
 export const ExerciseReferenceComparison = ({ exerciseName }) => {
+  const { t } = useLanguage();
   const config = EXERCISE_REFERENCE_CONFIG[exerciseName] || EXERCISE_REFERENCE_CONFIG['Squat'];
   const biomechanics = EXERCISE_BIOMECHANICS[exerciseName] || EXERCISE_BIOMECHANICS['Squat'];
 
@@ -85,7 +87,7 @@ export const ExerciseReferenceComparison = ({ exerciseName }) => {
         <div className="relative w-full h-72 sm:h-80 bg-slate-950 rounded-2xl overflow-hidden border border-slate-800 shadow-xl flex flex-col items-center justify-center p-2">
           <div className="absolute top-3 left-3 z-10 bg-slate-900/90 backdrop-blur-md px-2.5 py-1 rounded-lg border border-slate-700 flex items-center gap-1.5 text-xs font-bold text-slate-200 shadow">
             <Video className="w-3.5 h-3.5 text-cyan-400" />
-            <span>REAL REFERENCE VIDEO</span>
+            <span>{t('real_reference_video')}</span>
           </div>
 
           {videoAvailable ? (
@@ -103,9 +105,9 @@ export const ExerciseReferenceComparison = ({ exerciseName }) => {
               <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 mb-1">
                 <AlertCircle className="w-5 h-5" />
               </div>
-              <h4 className="text-xs font-extrabold text-white">Reference Video Missing</h4>
+              <h4 className="text-xs font-extrabold text-white">{t('reference_video_missing')}</h4>
               <p className="text-[11px] text-slate-400 max-w-xs">
-                {config.referenceVideo} not found in public assets. Place licensed reference clip to enable live video sync.
+                {config.referenceVideo} {t('reference_video_missing_desc')}
               </p>
             </div>
           )}
@@ -115,7 +117,7 @@ export const ExerciseReferenceComparison = ({ exerciseName }) => {
         <div className="relative w-full h-72 sm:h-80 bg-slate-950 rounded-2xl overflow-hidden border border-slate-800 shadow-xl">
           <div className="absolute top-3 left-3 z-10 bg-slate-900/90 backdrop-blur-md px-2.5 py-1 rounded-lg border border-slate-700 flex items-center gap-1.5 text-xs font-bold text-slate-200 shadow">
             <Eye className="w-3.5 h-3.5 text-purple-400" />
-            <span>3D DEMONSTRATION MODEL</span>
+            <span>{t('demo_3d_model')}</span>
           </div>
 
           <ThreeErrorBoundary>
@@ -153,7 +155,7 @@ export const ExerciseReferenceComparison = ({ exerciseName }) => {
       {/* Biomechanical Thresholds Summary Card */}
       <div className="glass-card p-3 rounded-xl border border-slate-800/80 bg-slate-900/50 flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-slate-300">
         <div>
-          <span className="font-bold text-cyan-400 mr-2">Primary Biomechanics:</span>
+          <span className="font-bold text-cyan-400 mr-2">{t('primary_biomechanics')}</span>
           <span>{biomechanics.primaryJoint}</span>
         </div>
         <div className="flex gap-3 text-[11px]">
@@ -169,7 +171,7 @@ export const ExerciseReferenceComparison = ({ exerciseName }) => {
       <div className="glass-card p-3 rounded-xl border border-slate-800/80 flex flex-col sm:flex-row items-center gap-3">
         <div className="flex items-center gap-2 shrink-0">
           <Sliders className="w-4 h-4 text-cyan-400 shrink-0" />
-          <span className="text-xs font-bold text-slate-400">Sync Timeline</span>
+          <span className="text-xs font-bold text-slate-400">{t('sync_timeline')}</span>
         </div>
         <div className="w-full flex items-center gap-3">
           <input
@@ -199,19 +201,19 @@ export const ExerciseReferenceComparison = ({ exerciseName }) => {
             }`}
           >
             {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-            <span>{isPlaying ? 'Pause Both' : 'Play Both'}</span>
+            <span>{isPlaying ? t('pause_both') : t('play_both')}</span>
           </button>
           <button
             onClick={handleRestart}
             className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition"
-            title="Restart Synchronized Playback"
+            title={t('restart_sync_playback')}
           >
             <RotateCcw className="w-4 h-4" />
           </button>
         </div>
 
         <div className="glass-card p-2.5 rounded-xl border border-slate-800/80 flex items-center justify-center gap-1.5">
-          <span className="text-[11px] font-bold text-slate-400 mr-1">Speed:</span>
+          <span className="text-[11px] font-bold text-slate-400 mr-1">{t('speed_label')}</span>
           {[0.5, 1.0, 1.5].map((s) => (
             <button
               key={s}
@@ -226,7 +228,7 @@ export const ExerciseReferenceComparison = ({ exerciseName }) => {
         </div>
 
         <div className="glass-card p-2.5 rounded-xl border border-slate-800/80 flex items-center justify-center gap-1.5">
-          <span className="text-[11px] font-bold text-slate-400 mr-1">3D View:</span>
+          <span className="text-[11px] font-bold text-slate-400 mr-1">{t('view_3d_label')}</span>
           {['front', 'side', '45'].map((v) => (
             <button
               key={v}
@@ -235,7 +237,7 @@ export const ExerciseReferenceComparison = ({ exerciseName }) => {
                 cameraView === v ? 'bg-purple-600 text-white shadow' : 'bg-slate-800 text-slate-400 hover:text-white border border-slate-700'
               }`}
             >
-              {v === '45' ? '45°' : v}
+              {v === '45' ? '45°' : t(v === 'front' ? 'view_front' : 'view_side')}
             </button>
           ))}
         </div>

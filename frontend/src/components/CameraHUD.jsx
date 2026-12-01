@@ -26,7 +26,7 @@ export const CameraHUD = ({
   onToggleFullscreen,
   onToggleVoice
 }) => {
-  const { t } = useLanguage();
+  const { t, td } = useLanguage();
 
   // Score styling logic
   const scoreColor = formScore >= 88 ? 'text-emerald-400' : formScore >= 70 ? 'text-amber-400' : 'text-rose-400';
@@ -40,12 +40,12 @@ export const CameraHUD = ({
         <div className="glass-card rounded-2xl p-4 border border-slate-700/60 shadow-xl flex items-center gap-5">
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-xl font-extrabold text-cyan-400 tracking-wide uppercase">{exerciseName}</h2>
+              <h2 className="text-xl font-extrabold text-cyan-400 tracking-wide uppercase">{td(exerciseName)}</h2>
               <span className="text-[10px] font-bold bg-cyan-950 text-cyan-300 border border-cyan-800 px-2 py-0.5 rounded">
-                AI POSE
+                {t('ai_pose_badge')}
               </span>
             </div>
-            <p className="text-xs text-slate-400 mt-0.5">MediaPipe Landmarker Active</p>
+            <p className="text-xs text-slate-400 mt-0.5">{t('mediapipe_active')}</p>
           </div>
 
           <div className="h-10 w-px bg-slate-700"></div>
@@ -77,7 +77,7 @@ export const CameraHUD = ({
                 className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs shadow-lg flex items-center gap-1.5 transition active:scale-95 border border-rose-400/40"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>🔄 Replay Bad Rep #{lastBadRep.repNumber}</span>
+                <span>🔄 {t('replay_bad_rep_btn')}{lastBadRep.repNumber}</span>
               </button>
             </div>
           )}
@@ -102,11 +102,11 @@ export const CameraHUD = ({
           <div className="glass-card bg-slate-900/95 border border-cyan-500/60 p-3.5 rounded-2xl shadow-2xl max-w-md text-xs space-y-1.5 animate-bounce pointer-events-auto">
             <div className="flex items-center gap-1.5 text-cyan-300 font-bold">
               <Mic className="w-3.5 h-3.5 text-cyan-400" />
-              <span>You: "{speechBubble.userText}"</span>
+              <span>{t('you_label')}: "{speechBubble.userText}"</span>
             </div>
             <div className="flex items-start gap-1.5 text-slate-100 font-semibold pt-1 border-t border-slate-800">
               <Volume2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-              <span>FitTrack AI: "{speechBubble.aiText}"</span>
+              <span>{t('fittrack_ai_label')}: "{speechBubble.aiText}"</span>
             </div>
           </div>
         )}
@@ -147,10 +147,10 @@ export const CameraHUD = ({
                 ? 'bg-rose-600 text-white shadow-lg shadow-rose-600/40 border border-rose-400 animate-pulse'
                 : 'bg-slate-800 text-slate-300 hover:text-white border border-slate-700'
             }`}
-            title="AI Natural Voice Conversation"
+            title={t('ai_voice_conv_title')}
           >
             <Mic className={`w-4 h-4 ${isAssistantListening ? 'text-white' : 'text-cyan-400'}`} />
-            <span className="hidden sm:inline">{isAssistantListening ? 'Listening...' : 'AI Voice'}</span>
+            <span className="hidden sm:inline">{isAssistantListening ? t('listening') : t('ai_voice')}</span>
           </button>
 
           {/* END TASK BUTTON */}
@@ -166,7 +166,7 @@ export const CameraHUD = ({
           <button
             onClick={onToggleVoice}
             className={`p-3 rounded-xl transition ${isVoiceOn ? 'bg-cyan-600/30 text-cyan-400 border border-cyan-500/50' : 'bg-slate-800 text-slate-400 hover:text-white'}`}
-            title="Toggle Voice Coach"
+            title={t('toggle_voice_coach')}
           >
             {isVoiceOn ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
           </button>
