@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { useLanguage, GOAL_KEY_MAP } from '../utils/i18n';
-import { Activity, User, Mail, Lock, Dumbbell, ArrowRight, AlertCircle } from 'lucide-react';
+import { ThemeSwitcher } from '../components/ThemeSwitcher';
+import { Activity, User, Mail, Lock, ArrowRight, AlertCircle } from 'lucide-react';
 
 export const Register = () => {
   const navigate = useNavigate();
   const { register, authError } = useAuth();
-  const { t } = useLanguage();
 
   const [formData, setFormData] = useState({
     full_name: '',
@@ -33,7 +32,7 @@ export const Register = () => {
     setLocalError('');
 
     if (formData.password !== formData.confirm_password) {
-      setLocalError(t('passwords_mismatch'));
+      setLocalError('Passwords do not match.');
       return;
     }
 
@@ -47,12 +46,15 @@ export const Register = () => {
 
     setSubmitting(false);
     if (res.success) {
-      navigate('/dashboard');
+      navigate('/welcome');
     }
   };
 
   return (
     <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4 py-12 relative overflow-hidden">
+      <div className="absolute top-4 right-4 z-20">
+        <ThemeSwitcher variant="compact" />
+      </div>
       {/* Background glow effects */}
       <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none"></div>
       <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl pointer-events-none"></div>
@@ -62,8 +64,8 @@ export const Register = () => {
           <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-tr from-cyan-500 to-blue-600 mb-4 shadow-lg shadow-cyan-500/25">
             <Activity className="w-8 h-8 text-white" />
           </div>
-          <h1 className="text-3xl font-extrabold text-white tracking-tight">{t('create_account_title')}</h1>
-          <p className="text-sm text-slate-400 mt-2">{t('create_account_subtitle')}</p>
+          <h1 className="text-3xl font-extrabold text-white tracking-tight">Create your FitTrack AI Account</h1>
+          <p className="text-sm text-slate-400 mt-2">AI Pose Analysis, Custom Diets & 3D Exercise Guidance</p>
         </div>
 
         {(localError || authError) && (
@@ -77,7 +79,7 @@ export const Register = () => {
           {/* Row 1: Full Name & Email */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">{t('full_name')}</label>
+              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Full Name</label>
               <div className="relative">
                 <User className="w-5 h-5 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
                 <input
@@ -93,7 +95,7 @@ export const Register = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">{t('email_address')}</label>
+              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Email Address</label>
               <div className="relative">
                 <Mail className="w-5 h-5 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
                 <input
@@ -112,7 +114,7 @@ export const Register = () => {
           {/* Row 2: Password & Confirm */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">{t('password')}</label>
+              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Password</label>
               <div className="relative">
                 <Lock className="w-5 h-5 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
                 <input
@@ -129,7 +131,7 @@ export const Register = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">{t('confirm_password')}</label>
+              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Confirm Password</label>
               <div className="relative">
                 <Lock className="w-5 h-5 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
                 <input
@@ -148,7 +150,7 @@ export const Register = () => {
           {/* Row 3: Age, Gender, Height, Weight */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div>
-              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">{t('age')}</label>
+              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Age</label>
               <input
                 type="number"
                 name="age"
@@ -162,21 +164,21 @@ export const Register = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">{t('gender')}</label>
+              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Gender</label>
               <select
                 name="gender"
                 value={formData.gender}
                 onChange={handleChange}
                 className="w-full bg-slate-800/80 border border-slate-700/80 rounded-xl px-3 py-3 text-white text-sm focus:outline-none focus:border-cyan-500"
               >
-                <option value="Male">{t('male')}</option>
-                <option value="Female">{t('female')}</option>
-                <option value="Other">{t('other')}</option>
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
               </select>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">{t('height_cm')}</label>
+              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Height (cm)</label>
               <input
                 type="number"
                 name="height"
@@ -190,7 +192,7 @@ export const Register = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">{t('weight_kg')}</label>
+              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Weight (kg)</label>
               <input
                 type="number"
                 name="weight"
@@ -206,20 +208,20 @@ export const Register = () => {
 
           {/* Row 4: Fitness Goal */}
           <div>
-            <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">{t('primary_fitness_goal')}</label>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              {['Weight Gain', 'Weight Loss', 'Muscle Building', 'General Workout'].map((goal) => (
+            <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Primary Fitness Goal</label>
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
+              {['Weight Gain', 'Weight Loss', 'Muscle Building', 'General Fitness', 'Yoga', 'Sports Training'].map((goal) => (
                 <button
                   type="button"
                   key={goal}
                   onClick={() => setFormData({ ...formData, fitness_goal: goal })}
                   className={`p-3 rounded-xl border text-xs font-bold transition text-center ${
                     formData.fitness_goal === goal
-                      ? 'bg-cyan-600 text-white border-cyan-500 shadow-md shadow-cyan-600/30'
+                      ? 'bg-teal-500 text-navy-950 border-teal-400 shadow-md'
                       : 'bg-slate-800/60 text-slate-400 border-slate-700 hover:border-slate-600'
                   }`}
                 >
-                  {t(GOAL_KEY_MAP[goal] || goal)}
+                  {goal}
                 </button>
               ))}
             </div>
@@ -230,15 +232,15 @@ export const Register = () => {
             disabled={submitting}
             className="w-full py-3.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-extrabold text-sm shadow-xl shadow-cyan-500/25 transition flex items-center justify-center gap-2"
           >
-            {submitting ? t('creating_account') : t('complete_registration')}
+            {submitting ? 'Creating Account...' : 'Complete Registration'}
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>
 
         <p className="text-center text-xs text-slate-400 mt-6">
-          {t('already_have_account')}{' '}
+          Already have an account?{' '}
           <Link to="/login" className="text-cyan-400 font-bold hover:underline">
-            {t('sign_in')}
+            Sign In
           </Link>
         </p>
       </div>

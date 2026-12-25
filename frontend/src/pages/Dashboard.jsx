@@ -1,441 +1,515 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
+import { useAlarms } from '../context/AlarmContext';
 import { useWearable } from '../context/WearableContext';
-import { useLanguage, GOAL_KEY_MAP, BMI_CATEGORY_KEY_MAP } from '../utils/i18n';
+import { useChartTheme } from '../utils/chartTheme';
+import { ErrorBanner, LoadingState, ProvenanceBadge } from '../components/ui/StateViews';
+import { DashboardGoalPicker } from '../components/DashboardGoalPicker';
 import {
+  Activity,
   Flame,
-  Trophy,
   Droplets,
   Moon,
-  Activity,
-  Zap,
-  TrendingUp,
-  Dumbbell,
-  Play,
-  CheckCircle2,
-  Sparkles,
-  Plus,
-  ArrowRight,
-  Watch,
-  HeartPulse,
+  Heart,
+  Wind,
   Footprints,
-  Wind
+  Dumbbell,
+  Utensils,
+  AlarmClock,
+  Camera,
+  ScanLine,
+  Calculator,
+  Box,
+  Sparkles,
+  CheckCircle2,
+  ArrowRight,
+  Plus,
+  Watch,
+  Beef,
 } from 'lucide-react';
-import { wearableApi } from '../services/wearable/wearableApi';
-import { DataSourceBadge } from '../components/wearables/DataSourceBadge';
 import {
   ResponsiveContainer,
-  AreaChart,
-  Area,
+  BarChart,
+  Bar,
   XAxis,
   YAxis,
-  Tooltip
+  CartesianGrid,
+  Tooltip,
+  Legend,
 } from 'recharts';
 
+const FITNESS_GOALS = [
+  'Weight Loss',
+  'Weight Gain',
+  'Muscle Building',
+  'General Fitness',
+  'Yoga',
+  'Sports Training',
+];
+
 export const Dashboard = () => {
-  const { user, refreshUser } = useAuth();
-  const wearable = useWearable();
-  const { t, td } = useLanguage();
   const navigate = useNavigate();
+  const { user, refreshUser } = useAuth();
+  const alarmCtx = useAlarms();
+  const wearableCtx = useWearable();
+  const chartTheme = useChartTheme();
 
   const [summary, setSummary] = useState(null);
-  const [wearableSummary, setWearableSummary] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [waterAdding, setWaterAdding] = useState(false);
+  const [error, setError] = useState('');
+  const [switchingGoal, setSwitchingGoal] = useState(false);
+  const [addingWater, setAddingWater] = useState(false);
 
-  useEffect(() => {
-    fetchSummary();
+  const loadSummary = useCallback(async (silent = false) => {
+    try {
+      if (!silent) setLoading(true);
+      const res = await axios.get('/api/progress/summary?days=7');
+      setSummary(res.data);
+      setError('');
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to load dashboard data.');
+    } finally {
+      if (!silent) setLoading(false);
+    }
   }, []);
 
-  const fetchSummary = async () => {
+  useEffect(() => {
+    loadSummary();
+  }, [user?.fitness_goal, loadSummary]);
+
+  const handleGoalSwitch = async (nextGoal) => {
+    if (!nextGoal || nextGoal === summary?.nutrition_summary?.goal) return;
+    setSwitchingGoal(true);
+    setError('');
     try {
-      setLoading(true);
-      const [res, wRes] = await Promise.all([
-        axios.get('/api/progress/summary'),
-        wearableApi.getHealthSummary().catch(() => null),
-      ]);
-      setSummary(res.data);
-      setWearableSummary(wRes);
+      await axios.post('/api/workouts/goal/switch', { fitness_goal: nextGoal, sync_diet: true });
+      await refreshUser?.();
+      await loadSummary(true);
     } catch (err) {
-      console.error('Failed to load dashboard summary', err);
+      setError(err.response?.data?.detail || 'Could not switch fitness goal.');
     } finally {
-      setLoading(false);
+      setSwitchingGoal(false);
     }
   };
 
-  const handleQuickAddWater = async () => {
+  const handleQuickWater = async (amountMl) => {
+    setAddingWater(true);
     try {
-      setWaterAdding(true);
-      await axios.post('/api/progress/water', { amount_ml: 250 });
-      await refreshUser();
-      await fetchSummary();
+      await axios.post('/api/progress/water', { amount_ml: amountMl });
+      await loadSummary(true);
+      await refreshUser?.();
     } catch (err) {
-      console.error(err);
+      setError(err.response?.data?.detail || 'Could not log water.');
     } finally {
-      setWaterAdding(false);
+      setAddingWater(false);
     }
   };
 
-  if (loading || !user) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-10 h-10 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin"></div>
-          <p className="text-xs text-slate-400 font-semibold">{t('loading_engine')}</p>
-        </div>
-      </div>
-    );
+  if (loading && !summary) {
+    return <LoadingState label="Loading your live FitTrack AI dashboard..." />;
   }
 
-  const bmi = summary?.bmi || 22.4;
-  const bmiCategory = summary?.bmi_category || 'Normal Weight';
+  const nut = summary?.nutrition_summary || {};
+  const health = summary?.health_snapshot || {};
+  const upcomingWorkouts = summary?.upcoming_workouts || [];
+  const upcomingReminders = summary?.upcoming_reminders || alarmCtx?.dashboard?.upcoming || [];
+  const weekly = summary?.weekly_progress || [];
+  const recs = summary?.ai_recommendations || [];
+
+  // Prefer live wearable HR if actively connected & emitting
+  const liveHr = wearableCtx?.latestMetrics?.heartRateBpm;
+  const hrDisplay = liveHr ?? health?.heart_rate?.value;
+  const hrProvenance = liveHr ? 'live' : health?.heart_rate?.provenance;
+
+  const spo2Val = health?.spo2?.value;
+  const sleepVal = health?.sleep?.value;
+  const stepsVal = wearableCtx?.latestMetrics?.steps ?? health?.steps?.value;
+  const stepsProv = wearableCtx?.latestMetrics?.steps != null ? 'live' : health?.steps?.provenance;
+
+  const calConsumed = nut.calories_consumed ?? 0;
+  const calTarget = nut.daily_calorie_target ?? null;
+  const calBurned = nut.calories_burned_today ?? health?.calories_burned?.value ?? 0;
+  const proteinConsumed = nut.protein_consumed_g ?? 0;
+  const proteinTarget = nut.protein_target_g ?? null;
+  const waterMl = nut.water_ml ?? health?.water?.value ?? 0;
+  const waterTarget = nut.water_target_ml ?? health?.water?.target ?? null;
+  const workoutPct = summary?.workout_completion_pct ?? 0;
+  const dietPct = nut.meals_completion_pct ?? 0;
 
   return (
-    <div className="space-y-6 pb-12">
-      {/* Top Banner & Greeting */}
-      <div className="glass-card rounded-3xl p-6 md:p-8 border border-slate-800 bg-gradient-to-r from-slate-900 via-slate-900 to-cyan-950/40 relative overflow-hidden">
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div>
-            <div className="flex items-center gap-3">
-              <h1 className="text-2xl md:text-3xl font-extrabold text-white">
-                {t('welcome_back')}, <span className="text-cyan-400">{user.full_name}</span>!
-              </h1>
-              <span className="text-xs font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 px-3 py-1 rounded-full">
-                {t(GOAL_KEY_MAP[user.fitness_goal] || user.fitness_goal)}
+    <div className="space-y-6 pb-12 ft-fade-in">
+      {/* Hero Banner & Quick Goal Switcher */}
+      <div className="ft-card ft-dashboard-hero p-6 sm:p-9 flex flex-col xl:flex-row xl:items-center justify-between gap-6">
+        <div className="space-y-3 relative z-10">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800/60">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{nut.goal || user?.fitness_goal || 'General Fitness'}</span>
+            </span>
+            {summary?.bmi != null && summary.bmi > 0 && (
+              <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                BMI {summary.bmi} · {summary.bmi_category}
               </span>
-            </div>
-            <p className="text-sm text-slate-400 mt-2">
-              {t('you_are_on_a')} <strong className="text-orange-400">{user.streak} {t('day_streak_lowercase')}</strong>{t('ready_for_workout')}
-            </p>
+            )}
           </div>
+          <h1 className="text-3xl sm:text-4xl font-black text-navy-900 dark:text-white tracking-tight max-w-2xl leading-tight">
+            Your strongest chapter starts today, {user?.full_name?.split(' ')[0] || 'Athlete'}
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+            Train smarter. Track every win. Your activity, nutrition and connected-device insights are together in one place.
+          </p>
+        </div>
+
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <DashboardGoalPicker
+            disabled={switchingGoal}
+            value={nut.goal || user?.fitness_goal || 'General Fitness'}
+            onChange={handleGoalSwitch}
+          />
 
           <button
-            onClick={() => navigate('/workouts')}
-            className="px-6 py-3.5 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-extrabold text-sm shadow-xl shadow-cyan-500/25 transition flex items-center justify-center gap-2"
+            type="button"
+            onClick={() => navigate('/ai-trainer')}
+            className="ft-btn-primary px-4 py-2.5 text-xs inline-flex items-center justify-center gap-1.5"
           >
-            <Play className="w-4 h-4 fill-white" />
-            <span>{t('generate_start_workout')}</span>
+            <Camera className="w-4 h-4" />
+            <span>Start AI Workout</span>
           </button>
         </div>
       </div>
 
-      {/* Grid Cards: Weight, BMI, Water, Sleep, Calories */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        {/* Weight Card */}
-        <div className="glass-card rounded-2xl p-5 border border-slate-800 hover:border-cyan-500/40 transition">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">{t('current_weight')}</span>
-            <Activity className="w-5 h-5 text-cyan-400" />
-          </div>
-          <div className="mt-3">
-            <span className="text-3xl font-black text-white">{user.weight}</span>
-            <span className="text-sm font-semibold text-slate-400 ml-1">{t('kg_unit')}</span>
-          </div>
-          <p className="text-[11px] text-slate-500 mt-1">{t('height_label')}: {user.height} {t('cm_unit')}</p>
-        </div>
+      <ErrorBanner message={error} onRetry={() => loadSummary()} />
 
-        {/* BMI Card */}
-        <div className="glass-card rounded-2xl p-5 border border-slate-800 hover:border-cyan-500/40 transition">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">{t('bmi_index')}</span>
-            <Zap className="w-5 h-5 text-amber-400" />
+      {/* Quick Action Strip (Cross-Module Integration) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {[
+          { label: 'Scan Food Photo', sub: 'AI Food Camera', path: '/food-camera', Icon: ScanLine, tint: 'text-teal-500 bg-teal-500/10' },
+          { label: 'Nutrition Calc', sub: 'Macros & Vitamins', path: '/nutrition-calculator', Icon: Calculator, tint: 'text-purple-500 bg-purple-500/10' },
+          { label: 'Exercise 3D', sub: 'Anatomy & Clips', path: '/exercise-3d', Icon: Box, tint: 'text-amber-500 bg-amber-500/10' },
+          { label: 'Health & Watches', sub: 'BLE & Vitals Log', path: '/smartwatches', Icon: Watch, tint: 'text-rose-500 bg-rose-500/10' },
+        ].map(({ label, sub, path, Icon, tint }) => (
+          <button
+            key={path}
+            type="button"
+            onClick={() => navigate(path)}
+            className="ft-card p-3.5 flex items-center gap-3 text-left hover:border-teal-500/60 transition"
+          >
+            <div className={`w-9 h-9 rounded-xl ${tint} flex items-center justify-center shrink-0`}>
+              <Icon className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold text-navy-900 dark:text-white truncate">{label}</div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{sub}</div>
+            </div>
+          </button>
+        ))}
+      </div>
+
+      {/* Primary KPI Grid (All 8 Health & Nutrition Vitals) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        {/* Calories Consumed */}
+        <div className="ft-card p-4 space-y-2">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] font-bold uppercase text-slate-500">Calories In</span>
+            <Utensils className="w-4 h-4 text-teal-500" />
           </div>
-          <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-3xl font-black text-white">{bmi}</span>
-            <span className="text-xs font-bold text-emerald-400 px-2 py-0.5 bg-emerald-500/10 rounded-full border border-emerald-500/20">
-              {t(BMI_CATEGORY_KEY_MAP[bmiCategory] || bmiCategory)}
+          <div className="text-2xl font-black text-navy-900 dark:text-white">
+            {calConsumed}
+            <span className="text-xs font-semibold text-slate-400 ml-1">
+              {calTarget ? `/ ${calTarget}` : 'kcal'}
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">{t('healthy_range')}</p>
+          <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+            <div className="h-full bg-teal-500 rounded-full" style={{ width: `${Math.min(100, calTarget ? (calConsumed / calTarget) * 100 : 0)}%` }} />
+          </div>
         </div>
 
-        {/* Water Intake Card */}
-        <div className="glass-card rounded-2xl p-5 border border-slate-800 hover:border-cyan-500/40 transition relative group">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">{t('daily_water')}</span>
-            <Droplets className="w-5 h-5 text-blue-400" />
+        {/* Calories Burned */}
+        <div className="ft-card p-4 space-y-2">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] font-bold uppercase text-slate-500">Calories Burned</span>
+            <Flame className="w-4 h-4 text-amber-500" />
           </div>
-          <div className="mt-3">
-            <span className="text-3xl font-black text-white">{user.water_ml}</span>
-            <span className="text-sm font-semibold text-slate-400 ml-1">/ {user.water_target} {t('ml_unit')}</span>
+          <div className="flex items-baseline gap-2">
+            <span className="text-2xl font-black text-navy-900 dark:text-white">{calBurned}</span>
+            <span className="text-xs font-semibold text-slate-400">kcal</span>
           </div>
-          <div className="mt-3 flex items-center justify-between">
-            <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden mr-2">
-              <div
-                className="bg-blue-500 h-1.5 rounded-full transition-all duration-500"
-                style={{ width: `${Math.min(100, (user.water_ml / user.water_target) * 100)}%` }}
-              ></div>
+          <div>
+            {health?.calories_burned?.provenance ? (
+              <ProvenanceBadge kind={health.calories_burned.provenance} />
+            ) : (
+              <span className="text-[10px] text-slate-400">Complete a workout to log burn</span>
+            )}
+          </div>
+        </div>
+
+        {/* Protein */}
+        <div className="ft-card p-4 space-y-2">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] font-bold uppercase text-slate-500">Protein</span>
+            <Beef className="w-4 h-4 text-purple-500" />
+          </div>
+          <div className="text-2xl font-black text-navy-900 dark:text-white">
+            {proteinConsumed}g
+            <span className="text-xs font-semibold text-slate-400 ml-1">
+              {proteinTarget ? `/ ${proteinTarget}g` : ''}
+            </span>
+          </div>
+          <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+            <div className="h-full bg-purple-500 rounded-full" style={{ width: `${Math.min(100, proteinTarget ? (proteinConsumed / proteinTarget) * 100 : 0)}%` }} />
+          </div>
+        </div>
+
+        {/* Water Intake + Quick +250ml */}
+        <div className="ft-card p-4 space-y-2">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] font-bold uppercase text-slate-500">Water</span>
+            <Droplets className="w-4 h-4 text-blue-500" />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xl font-black text-navy-900 dark:text-white">
+              {waterMl}
+              <span className="text-[11px] font-semibold text-slate-400 ml-1">
+                {waterTarget ? `/ ${waterTarget} ml` : 'ml'}
+              </span>
             </div>
             <button
-              onClick={handleQuickAddWater}
-              disabled={waterAdding}
-              className="p-1.5 rounded-lg bg-blue-600/30 hover:bg-blue-600 text-blue-300 transition"
-              title={t('add_250ml')}
+              type="button"
+              disabled={addingWater}
+              onClick={() => handleQuickWater(250)}
+              className="px-2 py-1 rounded-lg bg-blue-500/15 hover:bg-blue-500/25 text-blue-600 dark:text-blue-300 text-[10px] font-extrabold inline-flex items-center gap-0.5 shrink-0"
+              title="Quick log +250ml water"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3 h-3" />250
             </button>
           </div>
-        </div>
-
-        {/* Sleep Card */}
-        <div 
-          onClick={() => navigate('/sleep')}
-          className="glass-card rounded-2xl p-5 border border-slate-800 hover:border-cyan-500/40 transition cursor-pointer"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">{t('sleep_tracker')}</span>
-            <Moon className="w-5 h-5 text-purple-400" />
-          </div>
-          <div className="mt-3">
-            <span className="text-3xl font-black text-white">{user.sleep_hrs}</span>
-            <span className="text-sm font-semibold text-slate-400 ml-1">/ {user.sleep_target} {t('hrs_unit')}</span>
-          </div>
-          <div className="mt-3 flex items-center justify-between">
-            <p className="text-[11px] text-slate-500">{t('optimal_recovery')}</p>
-            <DataSourceBadge source={wearableSummary?.sleep?.source || 'manual'} />
+          <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+            <div className="h-full bg-blue-500 rounded-full" style={{ width: `${Math.min(100, waterTarget ? (waterMl / waterTarget) * 100 : 0)}%` }} />
           </div>
         </div>
 
-        {/* Calories Card */}
-        <div 
-          onClick={() => navigate('/calories')}
-          className="glass-card rounded-2xl p-5 border border-slate-800 hover:border-cyan-500/40 transition cursor-pointer"
-        >
+        {/* Daily Steps */}
+        <div className="ft-card p-4 space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">{t('calories_burned')}</span>
-            <Flame className="w-5 h-5 text-orange-400" />
+            <span className="text-[11px] font-bold uppercase text-slate-500">Steps</span>
+            <Footprints className="w-4 h-4 text-amber-500" />
           </div>
-          <div className="mt-3">
-            <span className="text-3xl font-black text-white">{user.calories_burned}</span>
-            <span className="text-sm font-semibold text-slate-400 ml-1">{t('kcal_unit')}</span>
+          <div className="text-2xl font-black text-navy-900 dark:text-white">
+            {stepsVal != null ? Number(stepsVal).toLocaleString() : '—'}
           </div>
-          <div className="mt-3 flex items-center justify-between">
-            <p className="text-[11px] text-slate-500">{t('goal_label')}: {user.calorie_target} {t('kcal_unit')}</p>
-            <DataSourceBadge source={wearableSummary?.calories?.source || 'manual'} />
+          {stepsProv ? <ProvenanceBadge kind={stepsProv} /> : <span className="text-[10px] text-slate-400">No reading yet</span>}
+        </div>
+
+        {/* Heart Rate */}
+        <div className="ft-card p-4 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase text-slate-500">Heart Rate</span>
+            <Heart className="w-4 h-4 text-rose-500" />
           </div>
+          <div className="text-2xl font-black text-navy-900 dark:text-white">
+            {hrDisplay != null ? `${hrDisplay}` : '—'}
+            {hrDisplay != null && <span className="text-xs font-semibold text-slate-400 ml-1">bpm</span>}
+          </div>
+          {hrProvenance ? <ProvenanceBadge kind={hrProvenance} /> : <span className="text-[10px] text-slate-400">Connect watch or log</span>}
+        </div>
+
+        {/* Oxygen Level (SpO2) */}
+        <div className="ft-card p-4 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase text-slate-500">Oxygen (SpO2)</span>
+            <Wind className="w-4 h-4 text-teal-500" />
+          </div>
+          <div className="text-2xl font-black text-navy-900 dark:text-white">
+            {spo2Val != null ? `${spo2Val}%` : '—'}
+          </div>
+          {health?.spo2?.provenance ? <ProvenanceBadge kind={health.spo2.provenance} /> : <span className="text-[10px] text-slate-400">No SpO2 reading yet</span>}
+        </div>
+
+        {/* Sleep Duration */}
+        <div className="ft-card p-4 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase text-slate-500">Sleep</span>
+            <Moon className="w-4 h-4 text-purple-500" />
+          </div>
+          <div className="text-2xl font-black text-navy-900 dark:text-white">
+            {sleepVal != null ? `${sleepVal}` : '—'}
+            {sleepVal != null && <span className="text-xs font-semibold text-slate-400 ml-1">hrs</span>}
+          </div>
+          {health?.sleep?.provenance ? <ProvenanceBadge kind={health.sleep.provenance} /> : <span className="text-[10px] text-slate-400">No sleep log yet</span>}
         </div>
       </div>
 
-      {/* Synced Wearable Vitals Strip */}
-      {(() => {
-        const liveHr = wearable?.liveMetrics?.heart_rate;
-        const liveSpo2 = wearable?.liveMetrics?.spo2;
-        const hrVal = liveHr?.value ?? wearableSummary?.heart_rate?.value;
-        const spo2Val = liveSpo2?.value ?? wearableSummary?.spo2?.value;
-        const stepsVal = wearableSummary?.steps?.today_steps;
-        const devLabel = wearable?.connectedDeviceLabel;
-        const isConnected = wearable?.bleConnectionState === 'connected' || (wearableSummary?.connected_devices_count || 0) > 0;
-        const lastSyncTs = wearable?.lastUpdatedAt || liveHr?.measuredAt || wearableSummary?.heart_rate?.measured_at;
-
-        return (
-          <div className="glass-card rounded-2xl p-5 border border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-400">
-                <Watch className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
-                  {devLabel || `${t('wearables')} Telemetry`}
-                  <span
-                    className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
-                      wearable?.bleConnectionState === 'connected'
-                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                        : 'bg-slate-800 text-slate-300 border-slate-700'
-                    }`}
-                  >
-                    {wearable?.bleConnectionState === 'connected'
-                      ? 'BLE Connected'
-                      : `${wearableSummary?.connected_devices_count || 0} paired`}
-                  </span>
-                </h3>
-                <p className="text-xs text-slate-400">
-                  {lastSyncTs
-                    ? `Last updated: ${new Date(lastSyncTs).toLocaleTimeString()}`
-                    : isConnected
-                    ? 'Connected — awaiting verified standard GATT/gateway telemetry'
-                    : 'BPM, SpO2, and Steps routed from connected wearables'}
-                </p>
-              </div>
+      {/* Progress Row + 7-day Chart */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-8 ft-card p-5 space-y-4">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <h2 className="text-base font-extrabold text-navy-900 dark:text-white">
+                7-Day Energy Balance
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Calories consumed vs calories burned from real logged data</p>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6">
-              <div className="flex items-center gap-2.5">
-                <HeartPulse className="w-4 h-4 text-rose-400 shrink-0" />
-                <div>
-                  <p className="text-[11px] text-slate-400">BPM Tracker</p>
-                  <p className="text-sm font-bold text-white">
-                    {hrVal != null
-                      ? `${hrVal} bpm`
-                      : isConnected
-                      ? 'Not available from connected device'
-                      : '--'}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2.5">
-                <Wind className="w-4 h-4 text-sky-400 shrink-0" />
-                <div>
-                  <p className="text-[11px] text-slate-400">Oxygen (SpO2)</p>
-                  <p className="text-sm font-bold text-white">
-                    {spo2Val != null
-                      ? `${spo2Val}%`
-                      : isConnected
-                      ? 'Not available from connected device'
-                      : '--'}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2.5">
-                <Footprints className="w-4 h-4 text-emerald-400 shrink-0" />
-                <div>
-                  <p className="text-[11px] text-slate-400">Activity (Steps)</p>
-                  <p className="text-sm font-bold text-white">
-                    {stepsVal > 0
-                      ? stepsVal.toLocaleString()
-                      : isConnected
-                      ? 'Not available from connected device'
-                      : '--'}
-                  </p>
-                </div>
-              </div>
-            </div>
-
             <button
-              onClick={() => navigate('/wearables')}
-              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-cyan-300 transition flex items-center justify-center gap-1.5 shrink-0"
+              type="button"
+              onClick={() => navigate('/progress')}
+              className="text-xs font-bold text-teal-600 dark:text-teal-400 hover:underline inline-flex items-center gap-1"
             >
-              <span>Manage Wearables</span>
+              <span>Full Analytics</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
-        );
-      })()}
-
-      {/* Main Grid: Weekly Chart & AI Recommendations */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Chart Column (2 Cols) */}
-        <div className="lg:col-span-2 glass-card rounded-3xl p-6 border border-slate-800 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
-                <TrendingUp className="w-5 h-5 text-cyan-400" />
-                <span>{t('weekly_calorie_progress')}</span>
-              </h3>
-              <p className="text-xs text-slate-400">{t('calories_last_7_days')}</p>
-            </div>
-            <button 
-              onClick={() => navigate('/progress')}
-              className="text-xs font-bold text-cyan-400 hover:underline flex items-center gap-1"
-            >
-              {t('view_full_analytics')} <ArrowRight className="w-3 h-3" />
-            </button>
-          </div>
-
-          {/* Recharts Area Chart */}
-          <div className="h-64 w-full pt-4">
+          <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={summary?.weekly_progress || []}>
-                <defs>
-                  <linearGradient id="colorCals" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.4}/>
-                    <stop offset="95%" stopColor="#06b6d4" stopOpacity={0}/>
-                  </linearGradient>
-                </defs>
-                <XAxis dataKey="day" stroke="#64748b" fontSize={12} tickLine={false} tickFormatter={(val) => td(val)} />
-                <YAxis stroke="#64748b" fontSize={12} tickLine={false} />
-                <Tooltip
-                  contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '12px', color: '#fff' }}
-                />
-                <Area type="monotone" dataKey="calories" stroke="#06b6d4" strokeWidth={3} fillOpacity={1} fill="url(#colorCals)" />
-              </AreaChart>
+              <BarChart data={weekly}>
+                <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} vertical={false} />
+                <XAxis dataKey="day" tick={chartTheme.tick} stroke={chartTheme.axis} />
+                <YAxis tick={chartTheme.tick} stroke={chartTheme.axis} />
+                <Tooltip contentStyle={chartTheme.tooltipStyle} itemStyle={chartTheme.itemStyle} labelStyle={chartTheme.labelStyle} />
+                <Legend wrapperStyle={{ fontSize: '12px' }} />
+                <Bar dataKey="calories_consumed" name="Consumed (kcal)" fill={chartTheme.teal} radius={[6, 6, 0, 0]} />
+                <Bar dataKey="calories" name="Burned (kcal)" fill={chartTheme.amber} radius={[6, 6, 0, 0]} />
+              </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        {/* AI Personal Coach Card */}
-        <div className="glass-card rounded-3xl p-6 border border-slate-800 flex flex-col justify-between space-y-4 bg-gradient-to-b from-slate-900 to-cyan-950/20">
-          <div className="space-y-4">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">
-                <Sparkles className="w-5 h-5" />
+        {/* Workout & Diet Progress + AI Insights */}
+        <div className="lg:col-span-4 space-y-4">
+          <div className="ft-card p-5 space-y-4">
+            <h2 className="text-sm font-extrabold text-navy-900 dark:text-white flex items-center gap-2">
+              <Activity className="w-4 h-4 text-teal-500" />
+              <span>Daily & Weekly Progress</span>
+            </h2>
+            <div className="space-y-3">
+              <div>
+                <div className="flex justify-between text-xs font-bold mb-1">
+                  <span className="text-slate-600 dark:text-slate-300">Workout Progress</span>
+                  <span className="text-teal-600 dark:text-teal-400">{workoutPct}% ({summary?.workouts_this_week ?? 0}/{summary?.planned_active_days ?? 0})</span>
+                </div>
+                <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                  <div className="h-full bg-teal-500 rounded-full transition-all" style={{ width: `${Math.min(100, workoutPct)}%` }} />
+                </div>
               </div>
               <div>
-                <h3 className="text-base font-extrabold text-white">{t('ai_coach_insights')}</h3>
-                <p className="text-xs text-slate-400">{t('tailored_to')} {t(GOAL_KEY_MAP[user.fitness_goal] || user.fitness_goal)}</p>
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              {(summary?.ai_recommendations || []).map((tip, i) => (
-                <div key={i} className="p-3.5 rounded-xl bg-slate-800/60 border border-slate-700/60 flex items-start gap-3">
-                  <CheckCircle2 className="w-4 h-4 text-cyan-400 flex-shrink-0 mt-0.5" />
-                  <p className="text-xs text-slate-300 leading-relaxed">{td(tip)}</p>
+                <div className="flex justify-between text-xs font-bold mb-1">
+                  <span className="text-slate-600 dark:text-slate-300">Diet Plan Progress</span>
+                  <span className="text-purple-600 dark:text-purple-400">{dietPct}% ({nut.meals_eaten_today ?? 0}/{nut.meals_total_today ?? 0})</span>
                 </div>
-              ))}
+                <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                  <div className="h-full bg-purple-500 rounded-full transition-all" style={{ width: `${Math.min(100, dietPct)}%` }} />
+                </div>
+              </div>
             </div>
           </div>
 
-          <button
-            onClick={() => navigate('/diet')}
-            className="w-full py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold transition flex items-center justify-center gap-2"
-          >
-            <span>{t('view_goal_diet_plan')}</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
+          <div className="ft-card p-5 space-y-2.5">
+            <h3 className="text-sm font-extrabold text-navy-900 dark:text-white flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-amber-500" />
+              <span>Coach Insights</span>
+            </h3>
+            <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
+              {recs.map((tip, i) => (
+                <li key={i} className="flex items-start gap-2">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-teal-500 mt-0.5 shrink-0" />
+                  <span>{tip}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
       </div>
 
-      {/* Today's Workout Card & Recent History */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Today's Recommended Workout */}
-        <div className="glass-card rounded-3xl p-6 border border-slate-800 space-y-4">
+      {/* Upcoming Workouts & Upcoming Reminders */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="ft-card p-5 space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-base font-extrabold text-white flex items-center gap-2">
-              <Dumbbell className="w-5 h-5 text-cyan-400" />
-              <span>{t('todays_target_workout')}</span>
-            </h3>
-            <span className="text-xs font-bold text-slate-400 bg-slate-800 px-3 py-1 rounded-full border border-slate-700">
-              {t('min_30')}
-            </span>
-          </div>
-
-          <div className="p-5 rounded-2xl bg-gradient-to-r from-cyan-950/60 to-blue-950/60 border border-cyan-800/60 flex items-center justify-between">
-            <div>
-              <h4 className="text-lg font-black text-white">{summary?.today_workout_name ? td(summary.today_workout_name) : t('beginner_full_body')}</h4>
-              <p className="text-xs text-slate-300 mt-1">{t('five_exercises_burn')}</p>
-            </div>
+            <h2 className="text-sm font-extrabold text-navy-900 dark:text-white flex items-center gap-2">
+              <Dumbbell className="w-4 h-4 text-teal-500" />
+              <span>Upcoming Scheduled Workouts</span>
+            </h2>
             <button
-              onClick={() => navigate('/workouts')}
-              className="p-3.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs shadow-lg shadow-cyan-500/20 transition flex items-center gap-2"
+              type="button"
+              onClick={() => navigate('/weekly-schedule')}
+              className="text-xs font-bold text-teal-600 dark:text-teal-400 hover:underline"
             >
-              <Play className="w-4 h-4 fill-slate-950" />
-              <span>{t('start')}</span>
+              Open Schedule →
             </button>
           </div>
+          {upcomingWorkouts.length === 0 ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400">No upcoming scheduled workouts found.</p>
+          ) : (
+            <div className="space-y-2">
+              {upcomingWorkouts.map((w, idx) => (
+                <button
+                  key={`${w.day}-${idx}`}
+                  type="button"
+                  onClick={() => navigate(`/workouts/${w.plan_id}`)}
+                  className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/45 hover:border-teal-500/60 flex items-center justify-between gap-2 text-left transition"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-extrabold text-navy-900 dark:text-white">{w.day}: {w.focus}</span>
+                      {w.is_today && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-teal-500 text-navy-950">TODAY</span>
+                      )}
+                      {w.completed && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">DONE</span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      {w.exercises.slice(0, 4).join(', ')}
+                    </p>
+                  </div>
+                  <span className="text-xs font-bold text-slate-400 shrink-0">{w.exercise_count} ex</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Recent Workout History */}
-        <div className="glass-card rounded-3xl p-6 border border-slate-800 space-y-4">
-          <h3 className="text-base font-extrabold text-white flex items-center gap-2">
-            <Trophy className="w-5 h-5 text-amber-400" />
-            <span>{t('recent_activity_history')}</span>
-          </h3>
-
-          {(summary?.recent_workouts || []).length === 0 ? (
-            <div className="p-6 rounded-2xl bg-slate-800/40 text-center text-xs text-slate-400">
-              {t('no_recorded_workouts')}
+        <div className="ft-card p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-extrabold text-navy-900 dark:text-white flex items-center gap-2">
+              <AlarmClock className="w-4 h-4 text-purple-500" />
+              <span>Upcoming Reminders</span>
+            </h2>
+            <button
+              type="button"
+              onClick={() => navigate('/reminders')}
+              className="text-xs font-bold text-purple-600 dark:text-purple-400 hover:underline"
+            >
+              Manage Alarms →
+            </button>
+          </div>
+          {upcomingReminders.length === 0 ? (
+            <div className="p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-center space-y-2">
+              <p className="text-xs text-slate-500 dark:text-slate-400">No active reminders scheduled yet.</p>
+              <button
+                type="button"
+                onClick={() => navigate('/reminders')}
+                className="ft-btn-secondary px-3 py-1.5 text-xs font-bold"
+              >
+                Create Workout / Meal / Water Alarm
+              </button>
             </div>
           ) : (
-            <div className="space-y-2.5">
-              {(summary?.recent_workouts || []).map((w) => (
-                <div key={w.id} className="p-3.5 rounded-xl bg-slate-800/50 border border-slate-700/50 flex items-center justify-between text-xs">
-                  <div>
-                    <strong className="text-slate-100 text-sm block">{td(w.workout_name)}</strong>
-                    <span className="text-slate-400">{w.total_reps} {t('reps_lowercase')} • {t('form_score')}: <span className="text-cyan-400 font-bold">{w.avg_form_score}%</span></span>
+            <div className="space-y-2">
+              {upcomingReminders.slice(0, 5).map((r) => (
+                <div
+                  key={r.id}
+                  className="p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/45 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-extrabold text-navy-900 dark:text-white truncate">{r.title}</div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {r.category || r.workout_category} · {r.frequency}
+                    </div>
                   </div>
-                  <span className="font-extrabold text-orange-400">+{w.calories_burned} {t('kcal_unit')}</span>
+                  <span className="px-2.5 py-1 rounded-lg bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 font-extrabold shrink-0">
+                    {r.scheduled_time}
+                  </span>
                 </div>
               ))}
             </div>

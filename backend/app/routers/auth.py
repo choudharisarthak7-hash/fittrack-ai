@@ -47,7 +47,11 @@ def register(user_data: UserRegister, db: Session = Depends(get_db)):
         gender=user_data.gender,
         height=user_data.height,
         weight=user_data.weight,
-        fitness_goal=user_data.fitness_goal
+        target_weight=user_data.target_weight,
+        fitness_goal=user_data.fitness_goal,
+        activity_level=user_data.activity_level or "Moderate",
+        diet_preference=user_data.diet_preference or "Both",
+        allergies=[],
     )
     
     db.add(new_user)
@@ -76,4 +80,28 @@ def get_me(current_user: User = Depends(get_current_user)):
     user_dict = current_user.__dict__.copy()
     user_dict["bmi"] = bmi
     user_dict["bmi_category"] = category
+    if user_dict.get("allergies") is None:
+        user_dict["allergies"] = []
+    if not user_dict.get("activity_level"):
+        user_dict["activity_level"] = "Moderate"
+    if not user_dict.get("diet_preference"):
+        user_dict["diet_preference"] = "Both"
+    if user_dict.get("dietary_restrictions") is None:
+        user_dict["dietary_restrictions"] = ""
+    if not user_dict.get("workout_schedule"):
+        user_dict["workout_schedule"] = "Morning"
+    if not user_dict.get("fitness_experience"):
+        user_dict["fitness_experience"] = "Intermediate"
+    if not user_dict.get("available_equipment"):
+        user_dict["available_equipment"] = "Dumbbells"
+    if not user_dict.get("workout_duration_min"):
+        user_dict["workout_duration_min"] = 35
+    if not user_dict.get("budget_level"):
+        user_dict["budget_level"] = "Moderate"
+    if not user_dict.get("preferred_cuisine"):
+        user_dict["preferred_cuisine"] = "All"
+    if user_dict.get("is_admin") is None:
+        user_dict["is_admin"] = False
+    if user_dict.get("intro_completed") is None:
+        user_dict["intro_completed"] = False
     return user_dict

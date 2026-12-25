@@ -62,6 +62,11 @@ def decode_access_token(token: str) -> Optional[Dict[str, Any]]:
         
         encoded_header, encoded_payload, encoded_signature = parts
         
+        # Verify header algorithm and type
+        header = json.loads(base64url_decode(encoded_header).decode('utf-8'))
+        if header.get("alg") != "HS256" or (header.get("typ") and header.get("typ") != "JWT"):
+            return None
+
         # Verify signature
         signature_input = f"{encoded_header}.{encoded_payload}".encode('utf-8')
         expected_signature = hmac.new(settings.SECRET_KEY.encode('utf-8'), signature_input, hashlib.sha256).digest()
@@ -72,9 +77,9 @@ def decode_access_token(token: str) -> Optional[Dict[str, Any]]:
         payload_bytes = base64url_decode(encoded_payload)
         payload = json.loads(payload_bytes.decode('utf-8'))
         
-        # Check expiration
+        # Require and check expiration
         exp = payload.get("exp")
-        if exp and datetime.now(timezone.utc).timestamp() > exp:
+        if exp is None or datetime.now(timezone.utc).timestamp() > float(exp):
             return None
             
         return payload

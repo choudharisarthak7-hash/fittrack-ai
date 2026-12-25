@@ -65,3 +65,41 @@ npm run dev
 *Frontend Web App runs at: `http://localhost:5173`*
 
 Or double-click `run_backend.bat` and `run_frontend.bat` on Windows.
+
+## Local setup and verification
+
+### Frontend
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Run the automated frontend checks:
+
+```bash
+npm test
+```
+
+The 3D animation checks require the Three.js dependency installed by `npm ci`.
+
+### Backend
+
+```bash
+cd backend
+python -m venv .venv
+# Windows: .venv\\Scripts\\activate
+# macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+copy .env.example .env
+uvicorn app.main:app --reload
+```
+
+For production, set a long random `SECRET_KEY`, `ENVIRONMENT=production`, and `CORS_ORIGINS` to the exact frontend origin(s). Do not commit `.env`, `backend/vapid_keys.json`, or private VAPID keys. Push delivery requires the `pywebpush` dependency; the API remains usable without push delivery in local/test environments.
+
+Run backend tests from the backend directory:
+
+```bash
+pytest -q
+```

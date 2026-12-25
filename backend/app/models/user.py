@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, DateTime
+from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean, JSON
 from datetime import datetime, timezone
 from app.db.session import Base
 
@@ -13,7 +13,22 @@ class User(Base):
     gender = Column(String, nullable=False)
     height = Column(Float, nullable=False)  # in cm
     weight = Column(Float, nullable=False)  # in kg
-    fitness_goal = Column(String, nullable=False)  # Weight Gain, Weight Loss, Muscle Building, General Workout
+    target_weight = Column(Float, nullable=True)  # in kg
+    fitness_goal = Column(String, nullable=False)  # Weight Gain, Weight Loss, Muscle Building, General Fitness
+    is_admin = Column(Boolean, default=False)
+    intro_completed = Column(Boolean, default=False)
+
+    # Nutrition & Lifestyle Profile
+    activity_level = Column(String, default="Moderate")  # Sedentary, Light, Moderate, Active, Athlete
+    diet_preference = Column(String, default="Both")  # Veg, Non-Veg, Eggetarian, Vegan, Both
+    allergies = Column(JSON, default=list)  # e.g. ["Dairy", "Peanuts"]
+    dietary_restrictions = Column(String, default="")
+    workout_schedule = Column(String, default="Morning")  # Morning, Afternoon, Evening, Rest Day
+    fitness_experience = Column(String, default="Intermediate")  # Beginner, Intermediate, Advanced
+    available_equipment = Column(String, default="Dumbbells")  # Bodyweight, Dumbbells, Full Gym
+    workout_duration_min = Column(Integer, default=35)
+    budget_level = Column(String, default="Moderate")  # Budget, Moderate, Flexible
+    preferred_cuisine = Column(String, default="All")  # All, Maharashtrian, Indian, Global
     
     # Dynamic Gamification & Tracking
     xp = Column(Integer, default=150)

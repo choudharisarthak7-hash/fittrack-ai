@@ -2,16 +2,53 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.models.user import User
+from app.models.diet import FoodItem
 from app.core.deps import get_current_user
 from app.routers.auth import calculate_bmi_info
+from app.services.diet_engine import (
+    compute_nutrition_targets,
+    generate_weekly_plan_for_user,
+    today_local_str,
+    get_monday_of_week,
+)
 
 router = APIRouter(prefix="/ai", tags=["AI Recommendations & Diet"])
 
 @router.get("/recommendations")
-def get_ai_recommendations(current_user: User = Depends(get_current_user)):
+def get_ai_recommendations(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     bmi, category = calculate_bmi_info(current_user.height, current_user.weight)
-    goal = current_user.fitness_goal
-    
+    targets = compute_nutrition_targets(current_user)
+    goal = targets["goal"]
+
+    # Generate/load today's personalized meals from real DB catalog
+    today_str = today_local_str()
+    _, planned = generate_weekly_plan_for_user(db, current_user, get_monday_of_week(today_str), force_regenerate=False)
+    food_map = {f.id: f for f in db.query(FoodItem).all()}
+    today_meals = [
+        {
+            "time": pm.meal_slot,
+            "item": food_map[pm.food_id].name,
+            "calories": round(food_map[pm.food_id].calories * (pm.portion_multiplier or 1.0)),
+        }
+        for pm in planned
+        if pm.date == today_str and pm.food_id in food_map
+    ]
+
+    diet_plan = {
+        "goal": f"{goal} ({targets['daily_calories']} kcal)",
+        "daily_calories": f"{targets['daily_calories']} kcal",
+        "macros": {
+            "protein": f"{targets['protein_g']}g ({targets['macro_percentages']['protein']}%)",
+            "carbs": f"{targets['carbs_g']}g ({targets['macro_percentages']['carbs']}%)",
+            "fats": f"{targets['fats_g']}g ({targets['macro_percentages']['fats']}%)",
+        },
+        "meals": today_meals,
+        "strategy_summary": targets["strategy_summary"],
+    }
+
     analysis = {
         "user_profile": {
             "name": current_user.full_name,
@@ -23,7 +60,7 @@ def get_ai_recommendations(current_user: User = Depends(get_current_user)):
             "xp": current_user.xp,
             "streak": current_user.streak
         },
-        "diet_plan": get_diet_plan_for_goal(goal, current_user.weight),
+        "diet_plan": diet_plan,
         "workout_strategy": get_workout_strategy(goal),
         "form_guidance": [
             {"exercise": "Squat", "key_tip": "Keep hips sinking below knees while keeping heels pressed flat."},

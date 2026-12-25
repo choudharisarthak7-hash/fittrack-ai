@@ -1,240 +1,247 @@
-import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
-import { wearableApi } from '../services/wearable/wearableApi';
-import { syncService } from '../services/wearable/syncService';
-import {
-  connectGattServer,
-  getPreviouslyGrantedBleDevices,
-} from '../services/wearable/bluetoothService';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import axios from 'axios';
+import { useAuth } from './AuthContext';
+import { wearableManager } from '../wearables/WearableManager';
 
 const WearableContext = createContext(null);
 
-export function formatWearableDisplayName(rawName, manufacturer) {
-  const n = (rawName || '').trim();
-  const lower = n.toLowerCase();
-  if (lower.includes('stormcall3') || lower.includes('storm call 3') || lower.includes('e995')) {
-    return 'boAt Storm Call 3';
-  }
-  if (n && manufacturer && manufacturer !== 'BLE Standard Device' && !lower.includes(manufacturer.toLowerCase())) {
-    return `${manufacturer} ${n}`;
-  }
-  return n || 'BLE Wearable';
-}
+export const WearableProviderWrapper = ({ children }) => {
+  const { user } = useAuth();
+  const [snapshot, setSnapshot] = useState(() => wearableManager.getSnapshot());
+  const [compatibility, setCompatibility] = useState([]);
+  const [backendConnectionId, setBackendConnectionId] = useState(null);
+  const [activeSessionUuid, setActiveSessionUuid] = useState(null);
+  const [latestReport, setLatestReport] = useState(null);
+  const [bridgePairInfo, setBridgePairInfo] = useState(null);
 
-export const WearableProvider = ({ children }) => {
-  const [devices, setDevices] = useState([]);
-  const [summary, setSummary] = useState(null);
-  const [activeBleSession, setActiveBleSession] = useState(null);
-  const [bleConnectionState, setBleConnectionState] = useState('disconnected'); // disconnected | connecting | connected | error
-  const [liveMetrics, setLiveMetrics] = useState({
-    heart_rate: null, // { value, unit, measuredAt, format, deviceName }
-    spo2: null,       // { value, unit, measuredAt, measurementKind, deviceName }
-  });
-  const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
-
-  const bleSessionsRef = useRef({});
-  const realtimeBufferRef = useRef({});
-  const lastSampleRef = useRef({}); // For duplicate notification suppression
-
-  const refreshWearables = useCallback(async () => {
-    try {
-      const [devs, sum] = await Promise.all([
-        wearableApi.listDevices(),
-        wearableApi.getHealthSummary(),
-      ]);
-      setDevices(devs || []);
-      setSummary(sum || null);
-      return { devs, sum };
-    } catch {
-      return null;
-    }
-  }, []);
-
-  const flushRealtimeBleBuffers = useCallback(async () => {
-    const entries = Object.entries(realtimeBufferRef.current);
-    let flushedAny = false;
-    for (const [devIdStr, records] of entries) {
-      if (!records || records.length === 0) continue;
-      const batch = [...records];
-      realtimeBufferRef.current[devIdStr] = [];
-      try {
-        const numericId = Number(devIdStr);
-        await syncService.pushRealtimeBatch({
-          deviceId: Number.isNaN(numericId) ? null : numericId,
-          source: 'web_bluetooth',
-          records: batch,
-        });
-        flushedAny = true;
-      } catch (err) {
-        console.warn('Realtime BLE batch flush failed', err);
-      }
-    }
-    if (flushedAny) {
-      await refreshWearables();
-    }
-  }, [refreshWearables]);
-
-  const handleLiveBleMeasurement = useCallback((backendDeviceId, metricType, reading, deviceDisplayName = 'boAt Storm Call 3') => {
-    const rawVal = metricType === 'heart_rate' ? reading.bpm : reading.spo2;
-    const measuredAt = reading.measuredAt || new Date().toISOString();
-
-    // Reject invalid measurements outside physiological range before updating state or backend
-    if (typeof rawVal !== 'number' || Number.isNaN(rawVal)) return;
-    if (metricType === 'heart_rate' && (rawVal < 25 || rawVal > 240)) return;
-    if (metricType === 'spo2' && (rawVal < 50 || rawVal > 100)) return;
-
-    // Deduplicate identical burst notifications within 900ms
-    const dedupKey = `${backendDeviceId || 'live'}:${metricType}`;
-    const prev = lastSampleRef.current[dedupKey];
-    const nowMs = Date.parse(measuredAt) || Date.now();
-    if (prev && prev.value === rawVal && nowMs - prev.tsMs < 900) {
-      return;
-    }
-    lastSampleRef.current[dedupKey] = { value: rawVal, tsMs: nowMs };
-
-    setLastUpdatedAt(measuredAt);
-    setLiveMetrics((curr) => ({
-      ...curr,
-      [metricType]: {
-        value: rawVal,
-        unit: metricType === 'heart_rate' ? 'bpm' : '%',
-        measuredAt,
-        format: reading.format || reading.measurementKind || 'standard',
-        deviceName: deviceDisplayName,
-      },
-    }));
-
-    const key = String(backendDeviceId || 'ble');
-    if (!realtimeBufferRef.current[key]) realtimeBufferRef.current[key] = [];
-    realtimeBufferRef.current[key].push({
-      metric_type: metricType,
-      value: rawVal,
-      unit: metricType === 'heart_rate' ? 'bpm' : '%',
-      measured_at: measuredAt,
-      source: 'web_bluetooth',
-      external_record_id: `ble:${reading.deviceId || key}:${metricType}:${measuredAt}`,
-      metadata: {
-        device_label: deviceDisplayName,
-        format: reading.format || reading.measurementKind || 'standard',
-        sensor_contact: reading.sensorContactDetected ?? null,
-        rr_intervals_ms: reading.rrIntervalsMs || [],
-      },
-    });
-  }, []);
-
-  const attachBleSession = useCallback(
-    async (session, backendDeviceId = null) => {
-      if (!session?.device) return;
-      const displayName = formatWearableDisplayName(session.deviceName, session.manufacturer);
-      if (backendDeviceId != null) {
-        bleSessionsRef.current[backendDeviceId] = session;
-      }
-
-      setActiveBleSession({
-        ...session,
-        backendDeviceId,
-        displayName,
-      });
-      setBleConnectionState(session.device?.gatt?.connected ? 'connected' : 'disconnected');
-
-      // Ensure live notifications bind cleanly onto context handler
-      try {
-        const rebound = await connectGattServer(session.device, {
-          onHeartRate: (hr) => handleLiveBleMeasurement(backendDeviceId, 'heart_rate', hr, displayName),
-          onSpo2: (spo2) => handleLiveBleMeasurement(backendDeviceId, 'spo2', spo2, displayName),
-          onDisconnected: async () => {
-            setBleConnectionState('disconnected');
-            if (backendDeviceId != null) {
-              await wearableApi
-                .updateDevice(backendDeviceId, { connection_status: 'disconnected' })
-                .catch(() => {});
-              refreshWearables();
-            }
-          },
-        });
-        const merged = { ...rebound, backendDeviceId, displayName };
-        if (backendDeviceId != null) {
-          bleSessionsRef.current[backendDeviceId] = merged;
-        }
-        setActiveBleSession(merged);
-        setBleConnectionState('connected');
-      } catch (err) {
-        setBleConnectionState('error');
-        console.warn('Attach BLE session failed:', err);
-      }
-    },
-    [handleLiveBleMeasurement, refreshWearables]
-  );
-
-  const disconnectDeviceSession = useCallback(
-    async (deviceId = null) => {
-      const target = deviceId != null ? bleSessionsRef.current[deviceId] : activeBleSession;
-      if (target?.disconnect) {
-        target.disconnect();
-      }
-      if (deviceId != null) {
-        delete bleSessionsRef.current[deviceId];
-      }
-      setBleConnectionState('disconnected');
-      setActiveBleSession((curr) =>
-        deviceId == null || curr?.backendDeviceId === deviceId ? null : curr
-      );
-      if (deviceId != null) {
-        await wearableApi.updateDevice(deviceId, { connection_status: 'disconnected' }).catch(() => {});
-        await refreshWearables();
-      }
-    },
-    [activeBleSession, refreshWearables]
-  );
+  const sessionUuidRef = useRef(null);
+  sessionUuidRef.current = activeSessionUuid;
 
   useEffect(() => {
-    (async () => {
-      const loaded = await refreshWearables();
-      const granted = await getPreviouslyGrantedBleDevices();
-      const connectedWatch = granted.find((d) => d.gatt?.connected);
-      if (connectedWatch) {
-        const pairedMatch = (loaded?.devs || []).find(
-          (d) => d.external_device_id === connectedWatch.id || d.gateway_type === 'web_bluetooth'
-        );
-        await attachBleSession(
-          {
-            device: connectedWatch,
-            server: connectedWatch.gatt,
-            deviceName: connectedWatch.name || 'BLE Wearable',
-            manufacturer: pairedMatch?.manufacturer || 'BLE Standard Device',
-            externalDeviceId: connectedWatch.id,
-          },
-          pairedMatch?.id || null
-        );
+    const unsub = wearableManager.subscribe(setSnapshot);
+    wearableManager.listPlatformCompatibility().then(setCompatibility).catch(() => {});
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    wearableManager.setUserProfile({ age: user?.age || null });
+  }, [user?.age]);
+
+  // Background / foreground visibility handling
+  useEffect(() => {
+    const onVisibilityChange = async () => {
+      if (!user) return;
+      if (document.visibilityState === 'visible' && sessionUuidRef.current) {
+        const batch = wearableManager.consumePendingMetrics();
+        if (batch.length > 0) {
+          try {
+            await axios.post(`/api/wearables/sessions/${sessionUuidRef.current}/metrics`, {
+              samples: batch.map((p) => ({
+                heart_rate_bpm: p.metrics.heart_rate_bpm,
+                active_calories_kcal: p.metrics.active_calories_kcal,
+                total_calories_kcal: p.metrics.total_calories_kcal,
+                steps: p.metrics.steps,
+                timestamp: p.timestamp,
+                source: p.source,
+                measurement_kind: p.metric_meta?.heart_rate_bpm?.measurement_kind || 'measured',
+                freshness: p.metric_meta?.heart_rate_bpm?.freshness || 'live',
+                data_quality: p.data_quality,
+              })),
+            });
+          } catch (err) {
+            // Keep UI responsive offline
+          }
+        }
       }
-    })();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [user]);
 
-    const timer = setInterval(flushRealtimeBleBuffers, 8000);
+  // Throttled metric batch sync to FastAPI (only when monitoring actively)
+  useEffect(() => {
+    if (snapshot.status !== 'monitoring' || !activeSessionUuid) return;
+    const timer = setInterval(async () => {
+      const batch = wearableManager.consumePendingMetrics();
+      if (!batch.length || !sessionUuidRef.current) return;
+      try {
+        await axios.post(`/api/wearables/sessions/${sessionUuidRef.current}/metrics`, {
+          samples: batch.map((p) => ({
+            heart_rate_bpm: p.metrics.heart_rate_bpm,
+            active_calories_kcal: p.metrics.active_calories_kcal,
+            total_calories_kcal: p.metrics.total_calories_kcal,
+            steps: p.metrics.steps,
+            timestamp: p.timestamp,
+            source: p.source,
+            measurement_kind: p.metric_meta?.heart_rate_bpm?.measurement_kind || 'measured',
+            freshness: p.metric_meta?.heart_rate_bpm?.freshness || 'live',
+            data_quality: p.data_quality,
+          })),
+        });
+      } catch (err) {
+        // Resilient local state even if backend temporarily unreachable
+      }
+    }, 8000);
     return () => clearInterval(timer);
-  }, [attachBleSession, flushRealtimeBleBuffers, refreshWearables]);
+  }, [snapshot.status, activeSessionUuid]);
 
-  // Determine the active/paired device label for attribution (defaults to paired Storm Call 3 or active BLE name)
-  const pairedWatch = devices.find((d) => d.is_active) || devices[0] || null;
-  const connectedDeviceLabel =
-    activeBleSession?.displayName ||
-    (pairedWatch ? formatWearableDisplayName(pairedWatch.device_name, pairedWatch.manufacturer) : null);
+  const connectDevice = useCallback(async (providerId, explicitDevice = null) => {
+    const result = await wearableManager.connectWithProvider(providerId, explicitDevice);
+    if (result.connected && result.device) {
+      try {
+        const res = await axios.post('/api/wearables/connections', {
+          device_id: result.device.id || providerId,
+          brand: result.device.brand,
+          model: result.device.model,
+          platform: result.device.platform || 'web',
+          connection_method: result.device.connection_method || 'unknown',
+          capabilities: result.capabilities || {},
+          permissions_granted: true,
+        });
+        setBackendConnectionId(res.data?.id || null);
+      } catch (err) {
+        // Do not block local connection if metadata sync fails
+      }
+    }
+    return result;
+  }, []);
+
+  const disconnectDevice = useCallback(async () => {
+    await wearableManager.disconnect();
+    if (backendConnectionId) {
+      try {
+        await axios.post(`/api/wearables/connections/${backendConnectionId}/disconnect`);
+      } catch (err) {}
+    }
+    setActiveSessionUuid(null);
+    setBridgePairInfo(null);
+  }, [backendConnectionId]);
+
+  const startWebBridgePairing = useCallback(async () => {
+    const provider = wearableManager.getProvider('web_companion_bridge');
+    const pairData = await provider.createPairSession();
+    setBridgePairInfo(pairData);
+    const res = await wearableManager.connectWithProvider('web_companion_bridge', {
+      id: `bridge-${pairData.pair_code}`,
+      brand: 'Companion Watch',
+      model: `Bridge (${pairData.pair_code})`,
+      platform: 'web',
+      connection_method: 'Two-Side Web Companion Bridge',
+      pair_code: pairData.pair_code,
+      bridge_token: pairData.bridge_token,
+    });
+    try {
+      const regRes = await axios.post('/api/wearables/connections', {
+        device_id: `bridge-${pairData.pair_code}`,
+        brand: 'Companion Watch',
+        model: `Bridge (${pairData.pair_code})`,
+        platform: 'web',
+        connection_method: 'Two-Side Web Companion Bridge',
+        capabilities: { liveHeartRate: true, spo2: false, sleep: false, steps: true },
+        permissions_granted: true,
+      });
+      if (regRes.data?.id) setBackendConnectionId(regRes.data.id);
+    } catch {}
+    return { pairData, connection: res };
+  }, []);
+
+  const revokeAccess = useCallback(async () => {
+    await wearableManager.revokePermissions();
+    if (backendConnectionId) {
+      try {
+        await axios.post(`/api/wearables/connections/${backendConnectionId}/revoke`);
+      } catch (err) {}
+      setBackendConnectionId(null);
+    }
+    setActiveSessionUuid(null);
+    setBridgePairInfo(null);
+  }, [backendConnectionId]);
+
+  const startMonitoring = useCallback(
+    async ({ exerciseName = 'Workout' } = {}) => {
+      if (!wearableManager.getSnapshot().device) {
+        return { started: false, reason: 'No wearable connected.' };
+      }
+      const sessUuid = `wear-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+      const res = await wearableManager.startWorkoutMonitoring({ sessionId: sessUuid, exerciseName });
+      if (res.started) {
+        setActiveSessionUuid(sessUuid);
+        const snap = wearableManager.getSnapshot();
+        try {
+          await axios.post('/api/wearables/sessions', {
+            session_uuid: sessUuid,
+            wearable_connection_id: backendConnectionId,
+            exercise_name: exerciseName,
+            device_brand: snap.device?.brand || 'Unknown',
+            device_model: snap.device?.model || 'Wearable',
+            connection_method: snap.device?.connection_method || 'unknown',
+          });
+        } catch (err) {}
+      }
+      return res;
+    },
+    [backendConnectionId]
+  );
+
+  const pauseMonitoring = useCallback(async () => {
+    await wearableManager.pauseWorkoutMonitoring();
+  }, []);
+
+  const resumeMonitoring = useCallback(async () => {
+    await wearableManager.resumeWorkoutMonitoring();
+  }, []);
+
+  const stopMonitoring = useCallback(async ({ workoutHistoryId = null, durationSeconds = null } = {}) => {
+    const summary = await wearableManager.stopWorkoutMonitoring();
+    const curUuid = sessionUuidRef.current;
+    if (curUuid) {
+      const remaining = wearableManager.consumePendingMetrics();
+      try {
+        if (remaining.length > 0) {
+          await axios.post(`/api/wearables/sessions/${curUuid}/metrics`, {
+            samples: remaining.map((p) => ({
+              heart_rate_bpm: p.metrics.heart_rate_bpm,
+              active_calories_kcal: p.metrics.active_calories_kcal,
+              total_calories_kcal: p.metrics.total_calories_kcal,
+              steps: p.metrics.steps,
+              timestamp: p.timestamp,
+              source: p.source,
+              measurement_kind: p.metric_meta?.heart_rate_bpm?.measurement_kind || 'measured',
+              freshness: p.metric_meta?.heart_rate_bpm?.freshness || 'live',
+              data_quality: p.data_quality,
+            })),
+          });
+        }
+        const compRes = await axios.post(`/api/wearables/sessions/${curUuid}/complete`, {
+          workout_history_id: workoutHistoryId,
+          duration_seconds: durationSeconds ?? summary.workout_duration_sec,
+        });
+        setLatestReport(compRes.data);
+        setActiveSessionUuid(null);
+        return compRes.data;
+      } catch (err) {}
+    }
+    setActiveSessionUuid(null);
+    return summary;
+  }, []);
 
   return (
     <WearableContext.Provider
       value={{
-        devices,
-        summary,
-        activeBleSession,
-        bleSessionsRef,
-        realtimeBufferRef,
-        bleConnectionState,
-        liveMetrics,
-        lastUpdatedAt,
-        connectedDeviceLabel,
-        refreshWearables,
-        flushRealtimeBleBuffers,
-        handleLiveBleMeasurement,
-        attachBleSession,
-        disconnectDeviceSession,
+        snapshot,
+        compatibility,
+        activeSessionUuid,
+        latestReport,
+        bridgePairInfo,
+        connectDevice,
+        disconnectDevice,
+        startWebBridgePairing,
+        revokeAccess,
+        startMonitoring,
+        pauseMonitoring,
+        resumeMonitoring,
+        stopMonitoring,
+        refreshCompatibility: () => wearableManager.listPlatformCompatibility().then(setCompatibility),
       }}
     >
       {children}

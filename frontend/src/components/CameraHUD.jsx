@@ -1,172 +1,457 @@
 import React from 'react';
-import { Play, Pause, Square, Maximize2, Minimize2, Volume2, VolumeX, ShieldCheck, Octagon, RotateCcw, Mic } from 'lucide-react';
-import { useLanguage } from '../utils/i18n';
+import {
+  Play,
+  Pause,
+  Square,
+  Maximize2,
+  Minimize2,
+  Volume2,
+  VolumeX,
+  ShieldCheck,
+  Octagon,
+  AlertTriangle,
+  Activity,
+  Camera,
+  Crosshair,
+  Timer,
+  Clock,
+  Globe,
+  FileVideo,
+} from 'lucide-react';
+import {
+  useLanguage,
+  getLocalizedExerciseName,
+  getLocalizedViewLabel,
+} from '../utils/i18n';
+import { ALL_SUPPORTED_EXERCISES } from '../utils/poseAnalyzer';
+
+const PHASE_LABEL_KEYS = {
+  WAITING: 'phase_waiting',
+  START_POSITION: 'phase_start',
+  ECCENTRIC_PHASE: 'phase_eccentric',
+  PEAK_ROM: 'phase_peak',
+  CONCENTRIC_PHASE: 'phase_concentric',
+  FORM_VALIDATION: 'phase_validating',
+  VALID_REP: 'phase_valid_rep',
+  INVALID_REP: 'phase_invalid_rep',
+  RESET: 'phase_reset',
+  DOWNWARD_MOVEMENT: 'phase_downward',
+  BOTTOM_POSITION: 'phase_bottom',
+  UPWARD_MOVEMENT: 'phase_upward',
+  COMPLETED_REP: 'phase_completed',
+  HOLD: 'phase_hold',
+  ADJUST: 'phase_adjust',
+  NO_PERSON: 'phase_detecting',
+};
+
+function formatDuration(totalSec) {
+  const safe = Math.max(0, Math.floor(totalSec || 0));
+  const mins = String(Math.floor(safe / 60)).padStart(2, '0');
+  const secs = String(safe % 60).padStart(2, '0');
+  return `${mins}:${secs}`;
+}
 
 export const CameraHUD = ({
   exerciseName,
+  availableExercises = ALL_SUPPORTED_EXERCISES,
+  onSelectExercise,
   reps,
-  invalidReps = 0,
+  incorrectReps = 0,
+  incompleteReps = 0,
+  rejectedRepsLog = [],
+  repStateCategory = 'MOVEMENT_NOT_DETECTED',
   targetReps = 12,
   formScore = 95,
-  statusLabel = "EXCELLENT",
-  instruction = "Keep your knees aligned",
+  statusLabel = '',
+  statusLevel = 'green',
+  exercisePhase = 'WAITING',
+  instruction = '',
   warning = null,
   confidence = 94,
+  fps = 0,
+  latencyMs = 0,
+  elapsedSeconds = 0,
+  cameraPositionStatus = 'NO_PERSON',
+  recommendedView = 'Side or Front View',
+  viewGuidance = '',
+  cameraViewMode = 'front',
+  onChangeCameraViewMode,
+  viewCompatibility = null,
+  isCalibrated = false,
+  onCalibrateStart,
   isPaused,
   isFullscreen,
   isVoiceOn,
-  lastBadRep = null,
-  onReplayBadRep,
-  isAssistantListening = false,
-  onToggleAssistant,
-  speechBubble = null,
+  voiceStatus = null,
+  onUnlockVoice,
+  restSecondsLeft = 0,
+  onStartRestTimer,
   onTogglePause,
   onStop,
   onEndTaskClick,
   onToggleFullscreen,
-  onToggleVoice
+  onToggleVoice,
+  inputMode = 'camera',
+  onToggleInputMode,
+  showDebug = true,
+  onToggleDebug,
 }) => {
-  const { t, td } = useLanguage();
+  const { language, changeLanguage, t } = useLanguage();
+  const phaseLabel = PHASE_LABEL_KEYS[exercisePhase] ? t(PHASE_LABEL_KEYS[exercisePhase]) : exercisePhase;
+  const currentFormText =
+    statusLevel === 'red'
+      ? t('incorrect_short')
+      : statusLevel === 'yellow'
+      ? t('adjust_short')
+      : t('correct_short');
 
-  // Score styling logic
-  const scoreColor = formScore >= 88 ? 'text-emerald-400' : formScore >= 70 ? 'text-amber-400' : 'text-rose-400';
-  const statusBg = formScore >= 88 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : formScore >= 70 ? 'bg-amber-500/20 text-amber-300 border-amber-500/40' : 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+  const localizedView = getLocalizedViewLabel(recommendedView, language);
+
+  const statusBg =
+    statusLevel === 'red'
+      ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+      : statusLevel === 'yellow' || formScore < 85
+      ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+      : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+
+  const bannerTheme =
+    statusLevel === 'red' || (warning && cameraPositionStatus !== 'ADJUST_CAMERA')
+      ? 'bg-rose-950/90 border-rose-500/80 text-rose-100'
+      : statusLevel === 'yellow' || cameraPositionStatus === 'ADJUST_CAMERA'
+      ? 'bg-amber-950/90 border-amber-500/70 text-amber-100'
+      : 'bg-emerald-950/80 border-emerald-500/50 text-emerald-100';
+
+  const camStatusLabel =
+    cameraPositionStatus === 'READY'
+      ? t('ready_view', { view: localizedView })
+      : cameraPositionStatus === 'ADJUST_CAMERA'
+      ? t('adjust_camera_view', { view: localizedView })
+      : t('waiting_for_body');
+
+  const suitabilityLevel = viewCompatibility?.level || 'supported';
+  const suitabilityBadge =
+    suitabilityLevel === 'unsupported'
+      ? { text: t('suitability_unsupported'), cls: 'bg-rose-500/20 text-rose-300 border-rose-500/40' }
+      : suitabilityLevel === 'limited'
+      ? { text: t('suitability_limited'), cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' }
+      : { text: t('suitability_supported'), cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' };
+
+  const showSeparateWarning = Boolean(warning && warning !== instruction);
 
   return (
-    <div className="absolute inset-0 pointer-events-none z-20 flex flex-col justify-between p-4 md:p-6 text-white font-sans">
+    <div className="absolute inset-0 pointer-events-none z-20 flex flex-col justify-between p-3 md:p-5 text-white font-sans">
       {/* Top Bar HUD */}
-      <div className="flex items-start justify-between gap-4 pointer-events-auto">
-        {/* Exercise & Rep Counter */}
-        <div className="glass-card rounded-2xl p-4 border border-slate-700/60 shadow-xl flex items-center gap-5">
+      <div className="flex flex-wrap items-start justify-between gap-3 pointer-events-auto">
+        {/* Selected Exercise Selector & Rep Counters */}
+        <div className="glass-card rounded-2xl p-3.5 border border-slate-700/60 shadow-xl flex flex-wrap items-center gap-3 md:gap-4">
           <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-xl font-extrabold text-cyan-400 tracking-wide uppercase">{td(exerciseName)}</h2>
+            <div className="flex items-center gap-2 flex-wrap">
+              {onSelectExercise ? (
+                <select
+                  value={exerciseName}
+                  onChange={(e) => onSelectExercise(e.target.value)}
+                  className="bg-slate-900/90 border border-cyan-500/40 rounded-lg px-2.5 py-1 text-sm md:text-base font-extrabold text-cyan-400 uppercase tracking-wide focus:outline-none cursor-pointer"
+                  title="Switch workout exercise"
+                >
+                  {availableExercises.map((ex) => (
+                    <option key={ex} value={ex} className="bg-slate-900 text-white">
+                      {getLocalizedExerciseName(ex, language)}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <h2 className="text-lg md:text-xl font-extrabold text-cyan-400 tracking-wide uppercase">
+                  {getLocalizedExerciseName(exerciseName, language)}
+                </h2>
+              )}
+
               <span className="text-[10px] font-bold bg-cyan-950 text-cyan-300 border border-cyan-800 px-2 py-0.5 rounded">
-                {t('ai_pose_badge')}
+                {t('phase_label')}: {phaseLabel}
+              </span>
+
+              <span className={`text-[10px] font-bold border px-2 py-0.5 rounded ${suitabilityBadge.cls}`}>
+                {suitabilityBadge.text}
               </span>
             </div>
-            <p className="text-xs text-slate-400 mt-0.5">{t('mediapipe_active')}</p>
+
+            <div className="text-[11px] text-slate-300 mt-1.5 flex items-center gap-2.5 flex-wrap">
+              <span className="flex items-center gap-1">
+                <Camera className="w-3 h-3 text-cyan-400" />
+                <strong className={cameraPositionStatus === 'READY' ? 'text-emerald-300' : 'text-amber-300'}>
+                  {camStatusLabel}
+                </strong>
+              </span>
+
+              <span className="flex items-center gap-1 text-cyan-300 font-bold">
+                <Clock className="w-3 h-3" />
+                <span>{formatDuration(elapsedSeconds)}</span>
+              </span>
+
+              <span className="text-slate-300 font-semibold">
+                {fps} FPS • {latencyMs} ms
+              </span>
+
+              {onChangeCameraViewMode && (
+                <select
+                  value={cameraViewMode}
+                  onChange={(e) => onChangeCameraViewMode(e.target.value)}
+                  className="bg-slate-900/90 border border-slate-700 rounded-md px-1.5 py-0.5 text-[10px] font-bold text-slate-200 focus:outline-none cursor-pointer"
+                  title={t('camera_view_mode')}
+                >
+                  <option value="front">{t('view_mode_front')}</option>
+                  <option value="side">{t('view_mode_side')}</option>
+                  <option value="auto">{t('view_mode_auto')}</option>
+                </select>
+              )}
+            </div>
           </div>
 
-          <div className="h-10 w-px bg-slate-700"></div>
+          <div className="h-10 w-px bg-slate-700 hidden sm:block" />
 
-          {/* Valid & Invalid Rep Indicators */}
-          <div className="flex items-center gap-4">
+          {/* Valid / Invalid / Partial Reps */}
+          <div className="flex items-center gap-3 md:gap-4">
             <div className="text-center">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">{t('valid_reps')}</span>
-              <div className="text-2xl font-black text-white">
-                <span className="text-emerald-400">{reps}</span> <span className="text-slate-500 text-xs">/ {targetReps}</span>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                {t('valid_reps')}
+              </span>
+              <div className="text-xl md:text-2xl font-black text-white">
+                <span className="text-emerald-400">{reps}</span>{' '}
+                <span className="text-slate-500 text-xs">/ {targetReps}</span>
               </div>
             </div>
 
-            <div className="h-8 w-px bg-slate-700"></div>
+            <div className="h-8 w-px bg-slate-700" />
 
             <div className="text-center">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-rose-400">{t('invalid_reps')}</span>
-              <div className="text-2xl font-black text-rose-400">
-                {invalidReps}
-              </div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-rose-400">
+                {t('invalid_reps')}
+              </span>
+              <div className="text-xl md:text-2xl font-black text-rose-400">{incorrectReps}</div>
+            </div>
+
+            <div className="h-8 w-px bg-slate-700" />
+
+            <div className="text-center">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
+                {t('incomplete_reps')}
+              </span>
+              <div className="text-xl md:text-2xl font-black text-amber-300">{incompleteReps}</div>
             </div>
           </div>
 
-          {/* Replay Bad Rep Quick Button */}
-          {lastBadRep && (
-            <div className="h-10 flex items-center pl-2 border-l border-slate-700">
-              <button
-                onClick={() => onReplayBadRep && onReplayBadRep(lastBadRep)}
-                className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs shadow-lg flex items-center gap-1.5 transition active:scale-95 border border-rose-400/40"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>🔄 {t('replay_bad_rep_btn')}{lastBadRep.repNumber}</span>
-              </button>
-            </div>
-          )}
+          <div className="text-[10px] font-bold text-slate-300 flex items-center justify-between gap-2 pt-1 border-t border-slate-800/70">
+            <span className="uppercase tracking-wider text-slate-400">State:</span>
+            <span className="text-cyan-300">
+              {repStateCategory === 'TRACKING_UNAVAILABLE'
+                ? t('state_tracking_unavailable')
+                : repStateCategory === 'CORRECT_REPETITION'
+                ? t('state_correct_rep')
+                : repStateCategory === 'INCORRECT_REPETITION'
+                ? t('state_incorrect_rep')
+                : repStateCategory === 'INCOMPLETE_REPETITION'
+                ? t('state_incomplete_rep')
+                : repStateCategory === 'ACTIVE_MOVEMENT'
+                ? phaseLabel
+                : t('state_movement_not_detected')}
+            </span>
+          </div>
         </div>
 
-        {/* Form Score Card */}
-        <div className="glass-card rounded-2xl p-4 border border-slate-700/60 shadow-xl text-center min-w-[130px]">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">{t('form_score')}</span>
-          <div className={`text-3xl font-black ${scoreColor}`}>
-            {formScore}
+        {/* Form Status, Language & Score Card */}
+        <div className="glass-card rounded-2xl p-3.5 border border-slate-700/60 shadow-xl text-left min-w-[235px] space-y-1.5">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              {t('current_posture')}
+            </span>
+            <span className={`text-xs font-extrabold px-2 py-0.5 rounded-full border ${statusBg}`}>
+              {currentFormText} ({formScore}%)
+            </span>
           </div>
-          <span className={`inline-block mt-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${statusBg}`}>
-            {statusLabel}
-          </span>
+          <div className="text-xs text-slate-300">
+            <span className="text-slate-400">{t('form_error')}: </span>
+            <strong className={warning ? 'text-rose-300' : 'text-emerald-300'}>
+              {warning || t('none_label')}
+            </strong>
+          </div>
+          {rejectedRepsLog.length > 0 && (
+            <div className="text-[10px] bg-rose-950/60 border border-rose-500/40 rounded-lg px-2 py-1 text-rose-200 max-w-[270px]">
+              <span className="font-bold text-rose-300 uppercase mr-1">{t('rejected_reps_label')}:</span>
+              <span className="truncate block">
+                {rejectedRepsLog[0].text}
+              </span>
+            </div>
+          )}
+          <div className="text-xs text-slate-300 flex items-center justify-between gap-2 pt-0.5">
+            <span className="flex items-center gap-1.5">
+              <Globe className="w-3 h-3 text-cyan-400" />
+              <select
+                value={language}
+                onChange={(e) => changeLanguage(e.target.value)}
+                className="bg-slate-900/90 border border-slate-700 rounded px-1.5 py-0.5 text-[10px] font-bold text-cyan-300 focus:outline-none cursor-pointer"
+                title={t('voice_language_label')}
+              >
+                <option value="en">{t('lang_en_short')}</option>
+                <option value="mr">{t('lang_mr_short')}</option>
+                <option value="hi">{t('lang_hi_short')}</option>
+              </select>
+            </span>
+
+            {onCalibrateStart && (
+              <button
+                onClick={onCalibrateStart}
+                className={`text-[10px] font-bold px-2 py-0.5 rounded border transition flex items-center gap-1 ${
+                  isCalibrated
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                    : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-cyan-300'
+                }`}
+                title="Calibrate current resting posture as your starting angle"
+              >
+                <Crosshair className="w-3 h-3" />
+                <span>{isCalibrated ? t('calibrated') : t('calibrate')}</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Center Stack: Dynamic Instruction Banner & Speech Conversation Toast */}
-      <div className="self-center flex flex-col items-center gap-3">
-        {/* Dynamic Speech Conversation Toast Bubble */}
-        {speechBubble && (
-          <div className="glass-card bg-slate-900/95 border border-cyan-500/60 p-3.5 rounded-2xl shadow-2xl max-w-md text-xs space-y-1.5 animate-bounce pointer-events-auto">
-            <div className="flex items-center gap-1.5 text-cyan-300 font-bold">
-              <Mic className="w-3.5 h-3.5 text-cyan-400" />
-              <span>{t('you_label')}: "{speechBubble.userText}"</span>
-            </div>
-            <div className="flex items-start gap-1.5 text-slate-100 font-semibold pt-1 border-t border-slate-800">
-              <Volume2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-              <span>{t('fittrack_ai_label')}: "{speechBubble.aiText}"</span>
-            </div>
+      {/* Center Banners: Voice Availability + Pre-Start Camera Guidance + Dynamic Corrective Instruction */}
+      <div className="self-center flex flex-col items-center gap-2 max-w-xl w-full pointer-events-auto">
+        {isVoiceOn && voiceStatus?.noticeKey && (
+          <div className="px-4 py-1.5 rounded-xl bg-amber-950/90 border border-amber-500/60 text-amber-200 text-[11px] font-bold text-center shadow-lg">
+            {t(voiceStatus.noticeKey)}
           </div>
         )}
 
-        {/* Dynamic Form Instruction Banner */}
-        <div className={`glass-card rounded-2xl px-6 py-3 border shadow-2xl flex items-center gap-3 animate-pulse ${
-          formScore < 75 || warning ? 'bg-rose-950/80 border-rose-500/80 text-rose-200' : 'border-cyan-500/40 text-slate-100'
-        }`}>
-          {formScore < 75 || warning ? (
-            <Octagon className="w-5 h-5 text-rose-400 fill-rose-500/20" />
+        {isVoiceOn && voiceStatus?.autoplayBlocked && onUnlockVoice && (
+          <button
+            onClick={onUnlockVoice}
+            className="px-4 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-extrabold shadow-lg transition flex items-center gap-1.5"
+          >
+            <Volume2 className="w-4 h-4" />
+            <span>{t('enable_voice_audio')}</span>
+          </button>
+        )}
+
+        {restSecondsLeft > 0 && (
+          <div className="px-5 py-2 rounded-2xl bg-cyan-950/90 border border-cyan-400/60 text-cyan-200 text-sm font-black flex items-center gap-2 shadow-xl">
+            <Timer className="w-4 h-4 text-cyan-400 animate-pulse" />
+            <span>{t('rest_active_label', { seconds: restSecondsLeft })}</span>
+          </div>
+        )}
+
+        {cameraPositionStatus !== 'READY' && viewGuidance && (
+          <div className="px-4 py-2 rounded-xl bg-slate-900/90 border border-cyan-500/40 text-slate-200 text-xs font-semibold text-center shadow-lg w-full">
+            <span className="text-cyan-400 font-extrabold uppercase tracking-wider text-[10px] mr-2">
+              {t('prestart_guidance_title')}:
+            </span>
+            <span>{viewGuidance}</span>
+          </div>
+        )}
+
+        <div className={`glass-card rounded-2xl px-5 py-3 border shadow-2xl flex items-center gap-3 w-full ${bannerTheme}`}>
+          {statusLevel === 'red' ? (
+            <Octagon className="w-5 h-5 text-rose-400 fill-rose-500/20 flex-shrink-0" />
+          ) : statusLevel === 'yellow' || cameraPositionStatus === 'ADJUST_CAMERA' ? (
+            <AlertTriangle className="w-5 h-5 text-amber-400 flex-shrink-0" />
           ) : (
-            <ShieldCheck className="w-5 h-5 text-cyan-400" />
+            <ShieldCheck className="w-5 h-5 text-emerald-400 flex-shrink-0" />
           )}
           <div className="flex flex-col">
-            {warning && <span className="text-[10px] font-bold text-rose-400 uppercase tracking-widest">⚠️ {warning}</span>}
+            {showSeparateWarning && (
+              <span className="text-[11px] font-extrabold text-rose-200 uppercase tracking-wide">
+                {warning}
+              </span>
+            )}
             <span className="text-sm font-extrabold tracking-wide">
-              {instruction}
+              {instruction || warning}
             </span>
           </div>
         </div>
       </div>
 
-      {/* Bottom Bar Controls & Confidence */}
-      <div className="flex items-end justify-between gap-4 pointer-events-auto">
-        {/* Confidence Indicator */}
-        <div className="glass-card px-3.5 py-2 rounded-xl border border-slate-700/60 text-xs font-semibold text-slate-300 flex items-center gap-2">
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
-          <span>{t('confidence')}: <strong className="text-cyan-300">{confidence}%</strong></span>
+      {/* Bottom Bar Controls & Telemetry */}
+      <div className="flex flex-wrap items-end justify-between gap-3 pointer-events-auto">
+        <div className="glass-card px-3.5 py-2 rounded-xl border border-slate-700/60 text-xs font-semibold text-slate-300 flex items-center gap-3 flex-wrap">
+          <span className="flex items-center gap-1.5">
+            <span className={`w-2.5 h-2.5 rounded-full ${confidence >= 50 ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+            <span>
+              {t('confidence')}: <strong className="text-cyan-300">{confidence}%</strong>
+            </span>
+          </span>
+          <span className="text-slate-600">|</span>
+          <span className="flex items-center gap-1 text-[11px]">
+            <Activity className="w-3.5 h-3.5 text-cyan-400" />
+            <span>{statusLabel}</span>
+          </span>
+          <span className="text-slate-600 hidden sm:inline">|</span>
+          <span className="text-[11px] text-cyan-200 hidden sm:inline font-bold">
+            {t('voice_language_label')}: {language.toUpperCase()}
+          </span>
         </div>
 
         {/* Control Buttons */}
-        <div className="glass-card p-2 rounded-2xl border border-slate-700/60 shadow-2xl flex items-center gap-2">
-          {/* AI Natural Voice Assistant Mic Button */}
-          <button
-            onClick={onToggleAssistant}
-            className={`px-3 py-2.5 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 ${
-              isAssistantListening
-                ? 'bg-rose-600 text-white shadow-lg shadow-rose-600/40 border border-rose-400 animate-pulse'
-                : 'bg-slate-800 text-slate-300 hover:text-white border border-slate-700'
-            }`}
-            title={t('ai_voice_conv_title')}
-          >
-            <Mic className={`w-4 h-4 ${isAssistantListening ? 'text-white' : 'text-cyan-400'}`} />
-            <span className="hidden sm:inline">{isAssistantListening ? t('listening') : t('ai_voice')}</span>
-          </button>
+        <div className="glass-card p-2 rounded-2xl border border-slate-700/60 shadow-2xl flex items-center gap-2 flex-wrap">
+          {onToggleDebug && (
+            <button
+              onClick={onToggleDebug}
+              className={`px-3 py-2.5 rounded-xl border text-xs font-extrabold transition ${
+                showDebug
+                  ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/60'
+                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+              }`}
+              title="Toggle Developer Debug Panel"
+            >
+              Debug
+            </button>
+          )}
 
-          {/* END TASK BUTTON */}
+          {onToggleInputMode && (
+            <button
+              onClick={onToggleInputMode}
+              className={`px-3 py-2.5 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 transition ${
+                inputMode === 'video'
+                  ? 'bg-purple-600/30 text-purple-200 border-purple-400/60'
+                  : 'bg-slate-800 hover:bg-slate-700 text-cyan-300 border-slate-700'
+              }`}
+              title={inputMode === 'video' ? t('live_camera_mode') : t('test_recorded_video')}
+            >
+              {inputMode === 'video' ? <Camera className="w-4 h-4" /> : <FileVideo className="w-4 h-4" />}
+              <span>{inputMode === 'video' ? t('live_camera_mode') : t('test_recorded_video')}</span>
+            </button>
+          )}
+
           <button
             onClick={onEndTaskClick}
             className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs shadow-lg shadow-rose-600/30 transition flex items-center gap-1.5 border border-rose-400/40"
             title={t('end_task')}
           >
             <Octagon className="w-4 h-4 fill-white text-rose-600" />
-            <span>🛑 {t('end_task')}</span>
+            <span>{t('end_task')}</span>
           </button>
+
+          {onStartRestTimer && (
+            <button
+              onClick={() => onStartRestTimer(30)}
+              className={`px-3 py-2.5 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 transition ${
+                restSecondsLeft > 0
+                  ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/60'
+                  : 'bg-slate-800 hover:bg-slate-700 text-cyan-300 border-slate-700'
+              }`}
+              title={t('rest_button')}
+            >
+              <Timer className="w-4 h-4" />
+              <span>{restSecondsLeft > 0 ? `${restSecondsLeft}s` : t('rest_button')}</span>
+            </button>
+          )}
 
           <button
             onClick={onToggleVoice}
-            className={`p-3 rounded-xl transition ${isVoiceOn ? 'bg-cyan-600/30 text-cyan-400 border border-cyan-500/50' : 'bg-slate-800 text-slate-400 hover:text-white'}`}
-            title={t('toggle_voice_coach')}
+            className={`p-3 rounded-xl transition ${
+              isVoiceOn
+                ? 'bg-cyan-600/30 text-cyan-400 border border-cyan-500/50'
+                : 'bg-slate-800 text-slate-400 hover:text-white'
+            }`}
+            title="Toggle Voice Coach"
           >
             {isVoiceOn ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
           </button>
@@ -193,11 +478,9 @@ export const CameraHUD = ({
             title={isFullscreen ? t('exit_fullscreen') : t('expand_camera')}
           >
             {isFullscreen ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
-            <span className="hidden sm:inline">{isFullscreen ? t('exit_fullscreen') : t('expand_camera')}</span>
           </button>
         </div>
       </div>
     </div>
   );
 };
-

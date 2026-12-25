@@ -1,0 +1,17 @@
+{
+  "name": "FitTrack AI",
+  "short_name": "FitTrack AI",
+  "description": "AI Fitness, Nutrition, 3D Exercise Coaching & Smart Workout Alarm Platform",
+  "start_url": "/dashboard",
+  "display": "standalone",
+  "background_color": "#101827",
+  "theme_color": "#14B8A6",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
