@@ -222,6 +222,14 @@ export const WearableDashboard = () => {
         <div className="flex flex-wrap gap-2.5 shrink-0">
           <button
             type="button"
+            onClick={() => navigate('/wearables/diagnostic/health-connect')}
+            className="px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold text-xs transition flex items-center gap-2"
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            <span>Health Connect Audit</span>
+          </button>
+          <button
+            type="button"
             onClick={() => navigate('/wearables/diagnostic/storm-call-3')}
             className="px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-300 font-bold text-xs transition flex items-center gap-2"
           >

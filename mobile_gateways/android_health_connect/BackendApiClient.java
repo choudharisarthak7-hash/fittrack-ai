@@ -64,6 +64,10 @@ public class BackendApiClient {
         return postJson("/api/wearables/sync", payload.toString());
     }
 
+    public JSONObject uploadHealthConnectAudit(String auditJson) throws IOException {
+        return postJson("/api/wearables/health-connect/diagnostic", auditJson);
+    }
+
     private JSONObject postJson(String path, String jsonBody) throws IOException {
         if (jwtToken == null || jwtToken.isEmpty()) {
             throw new IOException("Missing FitTrack AI authentication token.");

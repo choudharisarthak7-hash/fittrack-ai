@@ -52,6 +52,15 @@
         android:textColor="#FFFFFF" />
 
     <Button
+        android:id="@+id/btnValidateAudit"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:backgroundTint="#7C3AED"
+        android:text="Validate Health Connect Records &amp; Audit"
+        android:textColor="#FFFFFF" />
+
+    <Button
         android:id="@+id/btnSyncNow"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

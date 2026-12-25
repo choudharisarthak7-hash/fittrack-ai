@@ -40,6 +40,7 @@ public class MainActivity extends AppCompatActivity {
         txtLastSync = findViewById(R.id.txtLastSync);
 
         Button btnPermissions = findViewById(R.id.btnRequestPermissions);
+        Button btnValidateAudit = findViewById(R.id.btnValidateAudit);
         Button btnSyncNow = findViewById(R.id.btnSyncNow);
         Button btnDisconnect = findViewById(R.id.btnDisconnect);
 
@@ -49,6 +50,8 @@ public class MainActivity extends AppCompatActivity {
         btnPermissions.setOnClickListener(v ->
                 permissionLauncher.launch(HealthConnectJavaBridge.ALL_READ_PERMISSIONS)
         );
+
+        btnValidateAudit.setOnClickListener(v -> runCapabilityAudit());
 
         btnSyncNow.setOnClickListener(v -> runManualSync());
 
@@ -77,6 +80,48 @@ public class MainActivity extends AppCompatActivity {
                 WearableSyncWorker.schedule(this);
             }
         }));
+    }
+
+    private void runCapabilityAudit() {
+        txtStatus.setText("Status: Auditing Health Connect (7 days) & source origins...");
+        executor.execute(() -> {
+            try {
+                SharedPreferences prefs = getSharedPreferences("fittrack_prefs", Context.MODE_PRIVATE);
+                String token = prefs.getString("jwt_token", "");
+                String auditJson = hcBridge.auditHealthConnectCapabilitiesAsync(7L).get();
+
+                JSONObject auditObj = new JSONObject(auditJson);
+                JSONArray matrix = auditObj.optJSONArray("metrics");
+                StringBuilder summary = new StringBuilder("Health Connect Audit (Latest 7 Days):\n");
+                if (matrix != null) {
+                    for (int i = 0; i < matrix.length(); i++) {
+                        JSONObject row = matrix.getJSONObject(i);
+                        int count = row.optInt("record_count", 0);
+                        String metric = row.optString("metric");
+                        String categories = row.optJSONArray("origin_categories").toString();
+                        int phoneCnt = row.optInt("phone_records_count", 0);
+                        summary.append("• ").append(metric).append(": ")
+                                .append(count > 0 ? "Available" : "Not Available")
+                                .append(" (").append(count).append(") ").append(categories);
+                        if (phoneCnt > 0) {
+                            summary.append(" [Phone: ").append(phoneCnt).append("]");
+                        }
+                        summary.append("\n");
+                    }
+                }
+
+                if (token != null && !token.isEmpty()) {
+                    BackendApiClient api = new BackendApiClient(BuildConfig.FITTRACK_API_BASE_URL, token);
+                    api.uploadHealthConnectAudit(auditJson);
+                    summary.append("\nUploaded genuine audit snapshot to FitTrack AI.");
+                }
+
+                final String output = summary.toString();
+                runOnUiThread(() -> txtStatus.setText(output));
+            } catch (Exception ex) {
+                runOnUiThread(() -> txtStatus.setText("Audit Failed: " + ex.getMessage()));
+            }
+        });
     }
 
     private void runManualSync() {

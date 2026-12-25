@@ -22,6 +22,7 @@ import { Profile } from './pages/Profile';
 import { Settings } from './pages/Settings';
 import { WearableDashboard } from './components/wearables/WearableDashboard';
 import { StormCall3Diagnostic } from './components/wearables/StormCall3Diagnostic';
+import { HealthConnectDiagnostic } from './components/wearables/HealthConnectDiagnostic';
 
 const ProtectedRoute = ({ children }) => {
   const { user, loading } = useAuth();
@@ -84,6 +85,7 @@ export default function App() {
                         <Route path="/calories" element={<CalorieTracker />} />
                         <Route path="/wearables" element={<WearableDashboard />} />
                         <Route path="/wearables/diagnostic/storm-call-3" element={<StormCall3Diagnostic />} />
+                        <Route path="/wearables/diagnostic/health-connect" element={<HealthConnectDiagnostic />} />
                         <Route path="/achievements" element={<Achievements />} />
                         <Route path="/profile" element={<Profile />} />
                         <Route path="/settings" element={<Settings />} />

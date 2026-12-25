@@ -34,4 +34,12 @@ export const wearableApi = {
   getSleep: (limit = 30) => axios.get(`/api/v1/health/sleep?limit=${limit}`).then((r) => r.data),
   getCalories: (limit = 30) => axios.get(`/api/v1/health/calories?limit=${limit}`).then((r) => r.data),
   getSteps: (limit = 30) => axios.get(`/api/v1/health/steps?limit=${limit}`).then((r) => r.data),
+
+  // Google Fit & Health Connect Capability Audit & Export Import
+  getHealthConnectDiagnostic: () =>
+    axios.get('/api/wearables/health-connect/diagnostic').then((r) => r.data),
+  submitHealthConnectDiagnostic: (payload) =>
+    axios.post('/api/wearables/health-connect/diagnostic', payload).then((r) => r.data),
+  importGoogleFitRecords: (payload) =>
+    axios.post('/api/wearables/import/google-fit', payload).then((r) => r.data),
 };

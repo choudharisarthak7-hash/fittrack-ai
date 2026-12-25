@@ -623,6 +623,119 @@ class WearableIntegrationTestSuite(unittest.TestCase):
         self.assertEqual(normalized[0]["metric_type"], "heart_rate")
         self.assertEqual(normalized[0]["unit"], "bpm")
 
+    def test_13_health_connect_diagnostic_matrix_and_google_fit_import(self):
+        # Create a 3rd completely fresh user with 0 wearable records
+        with self.TestingSessionLocal() as db:
+            u3 = User(
+                email="carol@fittrack.test",
+                full_name="Carol Fresh",
+                hashed_password=hash_password("SecretPass123!"),
+                age=25,
+                gender="female",
+                height=162.0,
+                weight=55.0,
+                fitness_goal="General Workout",
+            )
+            db.add(u3)
+            db.commit()
+            db.refresh(u3)
+            h3 = {"Authorization": f"Bearer {create_access_token(data={'sub': str(u3.id)})}"}
+
+        initial_diag = self.client.get("/api/wearables/health-connect/diagnostic", headers=h3)
+        self.assertEqual(initial_diag.status_code, 200, initial_diag.text)
+        matrix = initial_diag.json()["capability_matrix"]
+        self.assertEqual(len(matrix), 6)
+        self.assertTrue(all(row["yes_no"] == "No" and row["available_label"] == "Not Available" and row["record_count"] == 0 for row in matrix))
+
+        # Upload a realistic Android Health Connect audit where boAt Crest -> Google Fit synced Steps only
+        audit_post = self.client.post(
+            "/api/wearables/health-connect/diagnostic",
+            json={
+                "sdk_status": "available",
+                "sdk_available": True,
+                "granted_permissions": [
+                    "android.permission.health.READ_STEPS",
+                    "android.permission.health.READ_OXYGEN_SATURATION",
+                ],
+                "metrics": [
+                    {
+                        "metric": "Steps",
+                        "record_type": "StepsRecord",
+                        "permission_granted": True,
+                        "record_count": 3,
+                        "latest_value": 4250,
+                        "latest_unit": "count",
+                        "aggregated_total": 9100,
+                        "source_applications": ["com.google.android.apps.fitness"],
+                        "origin_categories": ["Google Fit"],
+                        "device_types": ["watch"],
+                        "phone_records_count": 0,
+                        "watch_or_app_records_count": 3,
+                        "sync_status": "Pending Upload",
+                        "latest_measured_at": "2026-12-15T05:30:00Z",
+                    },
+                    {
+                        "metric": "SpO2",
+                        "record_type": "OxygenSaturationRecord",
+                        "permission_granted": True,
+                        "record_count": 0,
+                        "source_applications": [],
+                        "sync_status": "No Data Available",
+                    },
+                ],
+            },
+            headers=h3,
+        )
+        self.assertEqual(audit_post.status_code, 200, audit_post.text)
+        self.assertTrue(audit_post.json()["google_fit_sync_detected"])
+
+        after_audit = self.client.get("/api/wearables/health-connect/diagnostic", headers=h3).json()
+        by_metric = {r["metric"]: r for r in after_audit["capability_matrix"]}
+        self.assertEqual(by_metric["Steps"]["yes_no"], "Yes")
+        self.assertEqual(by_metric["Steps"]["available_label"], "Available")
+        self.assertEqual(by_metric["Steps"]["record_count"], 3)
+        self.assertEqual(by_metric["Steps"]["aggregated_total"], 9100)
+        self.assertEqual(by_metric["Steps"]["origin_categories"], ["Google Fit"])
+        self.assertEqual(by_metric["SpO2"]["yes_no"], "No")
+        self.assertEqual(by_metric["SpO2"]["permission_status"], "Granted")
+        self.assertEqual(by_metric["Active Calories"]["available_label"], "Not Available")
+        self.assertEqual(by_metric["Total Calories"]["available_label"], "Not Available")
+
+        # Import genuine Google Fit export record and verify storage + deduplication
+        imp = self.client.post(
+            "/api/wearables/import/google-fit",
+            json={
+                "records": [
+                    {
+                        "dataTypeName": "com.google.step_count.delta",
+                        "value": 3100,
+                        "measured_at": "2026-12-15T06:00:00Z",
+                        "external_record_id": "gfit-steps-u3-1",
+                    }
+                ]
+            },
+            headers=h3,
+        )
+        self.assertEqual(imp.status_code, 200, imp.text)
+        self.assertEqual(imp.json()["records_stored"], 1)
+
+        # Duplicate import must not double insert
+        imp_dup = self.client.post(
+            "/api/wearables/import/google-fit",
+            json={
+                "records": [
+                    {
+                        "dataTypeName": "com.google.step_count.delta",
+                        "value": 3100,
+                        "measured_at": "2026-12-15T06:00:00Z",
+                        "external_record_id": "gfit-steps-u3-1",
+                    }
+                ]
+            },
+            headers=h3,
+        )
+        self.assertEqual(imp_dup.json()["records_duplicates"], 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
