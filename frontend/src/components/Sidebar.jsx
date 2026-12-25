@@ -10,6 +10,7 @@ import {
   Droplets,
   Moon,
   Flame,
+  Watch,
   Trophy,
   User,
   Settings
@@ -27,6 +28,7 @@ export const Sidebar = () => {
     { label: t('water_tracker'), icon: Droplets, path: '/water' },
     { label: t('sleep_tracker'), icon: Moon, path: '/sleep' },
     { label: t('calorie_counter'), icon: Flame, path: '/calories' },
+    { label: t('wearables'), icon: Watch, path: '/wearables' },
     { label: t('achievements'), icon: Trophy, path: '/achievements' },
     { label: t('profile'), icon: User, path: '/profile' },
     { label: t('settings'), icon: Settings, path: '/settings' },

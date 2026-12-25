@@ -5,6 +5,7 @@ from typing import List
 from app.db.session import get_db
 from app.models.user import User
 from app.models.workout import WorkoutHistory
+from app.models.progress import DailyLog
 from app.schemas.schemas import WaterLogCreate, SleepLogCreate, CalorieLogCreate, UserOut, DashboardSummaryOut
 from app.core.deps import get_current_user
 from app.routers.auth import calculate_bmi_info
@@ -94,15 +95,32 @@ def log_water(data: WaterLogCreate, db: Session = Depends(get_db), current_user:
 
 @router.post("/sleep", response_model=dict)
 def log_sleep(data: SleepLogCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    current_user.sleep_hrs = max(0.0, round(data.hours, 1))
+    val = max(0.0, round(data.hours, 1))
+    current_user.sleep_hrs = val
+    today_str = datetime.now(timezone.utc).date().isoformat()
+    daily = db.query(DailyLog).filter(DailyLog.user_id == current_user.id, DailyLog.date == today_str).first()
+    if not daily:
+        daily = DailyLog(user_id=current_user.id, date=today_str, sleep_hrs=val, sleep_source="manual")
+        db.add(daily)
+    else:
+        daily.sleep_hrs = val
+        daily.sleep_source = "manual"
     db.commit()
     db.refresh(current_user)
-    return {"sleep_hrs": current_user.sleep_hrs, "sleep_target": current_user.sleep_target}
+    return {"sleep_hrs": current_user.sleep_hrs, "sleep_target": current_user.sleep_target, "source": "manual"}
 
 @router.post("/calories", response_model=dict)
 def log_calories(data: CalorieLogCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     if data.type == "burned":
         current_user.calories_burned += data.calories
+        today_str = datetime.now(timezone.utc).date().isoformat()
+        daily = db.query(DailyLog).filter(DailyLog.user_id == current_user.id, DailyLog.date == today_str).first()
+        if not daily:
+            daily = DailyLog(user_id=current_user.id, date=today_str, calories_burned=data.calories, calories_source="manual")
+            db.add(daily)
+        else:
+            daily.calories_burned = (daily.calories_burned or 0) + data.calories
+            daily.calories_source = "manual"
     db.commit()
     db.refresh(current_user)
-    return {"calories_burned": current_user.calories_burned, "calorie_target": current_user.calorie_target}
+    return {"calories_burned": current_user.calories_burned, "calorie_target": current_user.calorie_target, "source": "manual"}

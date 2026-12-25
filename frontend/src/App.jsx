@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { WearableProvider } from './context/WearableContext';
 import { LanguageProvider } from './utils/i18n';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
@@ -19,6 +20,8 @@ import { CalorieTracker } from './pages/CalorieTracker';
 import { Achievements } from './pages/Achievements';
 import { Profile } from './pages/Profile';
 import { Settings } from './pages/Settings';
+import { WearableDashboard } from './components/wearables/WearableDashboard';
+import { StormCall3Diagnostic } from './components/wearables/StormCall3Diagnostic';
 
 const ProtectedRoute = ({ children }) => {
   const { user, loading } = useAuth();
@@ -67,23 +70,27 @@ export default function App() {
               path="/*"
               element={
                 <ProtectedRoute>
-                  <Layout>
-                    <Routes>
-                      <Route path="/dashboard" element={<Dashboard />} />
-                      <Route path="/workouts" element={<Workouts />} />
-                      <Route path="/workouts/:id" element={<WorkoutDetail />} />
-                      <Route path="/ai-trainer" element={<AICameraWorkout />} />
-                      <Route path="/diet" element={<Diet />} />
-                      <Route path="/progress" element={<Progress />} />
-                      <Route path="/water" element={<WaterTracker />} />
-                      <Route path="/sleep" element={<SleepTracker />} />
-                      <Route path="/calories" element={<CalorieTracker />} />
-                      <Route path="/achievements" element={<Achievements />} />
-                      <Route path="/profile" element={<Profile />} />
-                      <Route path="/settings" element={<Settings />} />
-                      <Route path="*" element={<Navigate to="/dashboard" replace />} />
-                    </Routes>
-                  </Layout>
+                  <WearableProvider>
+                    <Layout>
+                      <Routes>
+                        <Route path="/dashboard" element={<Dashboard />} />
+                        <Route path="/workouts" element={<Workouts />} />
+                        <Route path="/workouts/:id" element={<WorkoutDetail />} />
+                        <Route path="/ai-trainer" element={<AICameraWorkout />} />
+                        <Route path="/diet" element={<Diet />} />
+                        <Route path="/progress" element={<Progress />} />
+                        <Route path="/water" element={<WaterTracker />} />
+                        <Route path="/sleep" element={<SleepTracker />} />
+                        <Route path="/calories" element={<CalorieTracker />} />
+                        <Route path="/wearables" element={<WearableDashboard />} />
+                        <Route path="/wearables/diagnostic/storm-call-3" element={<StormCall3Diagnostic />} />
+                        <Route path="/achievements" element={<Achievements />} />
+                        <Route path="/profile" element={<Profile />} />
+                        <Route path="/settings" element={<Settings />} />
+                        <Route path="*" element={<Navigate to="/dashboard" replace />} />
+                      </Routes>
+                    </Layout>
+                  </WearableProvider>
                 </ProtectedRoute>
               }
             />

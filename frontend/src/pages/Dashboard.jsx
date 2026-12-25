@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
+import { useWearable } from '../context/WearableContext';
 import { useLanguage, GOAL_KEY_MAP, BMI_CATEGORY_KEY_MAP } from '../utils/i18n';
 import {
   Flame,
@@ -16,8 +17,14 @@ import {
   CheckCircle2,
   Sparkles,
   Plus,
-  ArrowRight
+  ArrowRight,
+  Watch,
+  HeartPulse,
+  Footprints,
+  Wind
 } from 'lucide-react';
+import { wearableApi } from '../services/wearable/wearableApi';
+import { DataSourceBadge } from '../components/wearables/DataSourceBadge';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -29,10 +36,12 @@ import {
 
 export const Dashboard = () => {
   const { user, refreshUser } = useAuth();
+  const wearable = useWearable();
   const { t, td } = useLanguage();
   const navigate = useNavigate();
 
   const [summary, setSummary] = useState(null);
+  const [wearableSummary, setWearableSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [waterAdding, setWaterAdding] = useState(false);
 
@@ -43,8 +52,12 @@ export const Dashboard = () => {
   const fetchSummary = async () => {
     try {
       setLoading(true);
-      const res = await axios.get('/api/progress/summary');
+      const [res, wRes] = await Promise.all([
+        axios.get('/api/progress/summary'),
+        wearableApi.getHealthSummary().catch(() => null),
+      ]);
       setSummary(res.data);
+      setWearableSummary(wRes);
     } catch (err) {
       console.error('Failed to load dashboard summary', err);
     } finally {
@@ -179,7 +192,10 @@ export const Dashboard = () => {
             <span className="text-3xl font-black text-white">{user.sleep_hrs}</span>
             <span className="text-sm font-semibold text-slate-400 ml-1">/ {user.sleep_target} {t('hrs_unit')}</span>
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">{t('optimal_recovery')}</p>
+          <div className="mt-3 flex items-center justify-between">
+            <p className="text-[11px] text-slate-500">{t('optimal_recovery')}</p>
+            <DataSourceBadge source={wearableSummary?.sleep?.source || 'manual'} />
+          </div>
         </div>
 
         {/* Calories Card */}
@@ -195,9 +211,107 @@ export const Dashboard = () => {
             <span className="text-3xl font-black text-white">{user.calories_burned}</span>
             <span className="text-sm font-semibold text-slate-400 ml-1">{t('kcal_unit')}</span>
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">{t('goal_label')}: {user.calorie_target} {t('kcal_unit')}</p>
+          <div className="mt-3 flex items-center justify-between">
+            <p className="text-[11px] text-slate-500">{t('goal_label')}: {user.calorie_target} {t('kcal_unit')}</p>
+            <DataSourceBadge source={wearableSummary?.calories?.source || 'manual'} />
+          </div>
         </div>
       </div>
+
+      {/* Synced Wearable Vitals Strip */}
+      {(() => {
+        const liveHr = wearable?.liveMetrics?.heart_rate;
+        const liveSpo2 = wearable?.liveMetrics?.spo2;
+        const hrVal = liveHr?.value ?? wearableSummary?.heart_rate?.value;
+        const spo2Val = liveSpo2?.value ?? wearableSummary?.spo2?.value;
+        const stepsVal = wearableSummary?.steps?.today_steps;
+        const devLabel = wearable?.connectedDeviceLabel;
+        const isConnected = wearable?.bleConnectionState === 'connected' || (wearableSummary?.connected_devices_count || 0) > 0;
+        const lastSyncTs = wearable?.lastUpdatedAt || liveHr?.measuredAt || wearableSummary?.heart_rate?.measured_at;
+
+        return (
+          <div className="glass-card rounded-2xl p-5 border border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-400">
+                <Watch className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                  {devLabel || `${t('wearables')} Telemetry`}
+                  <span
+                    className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                      wearable?.bleConnectionState === 'connected'
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                        : 'bg-slate-800 text-slate-300 border-slate-700'
+                    }`}
+                  >
+                    {wearable?.bleConnectionState === 'connected'
+                      ? 'BLE Connected'
+                      : `${wearableSummary?.connected_devices_count || 0} paired`}
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {lastSyncTs
+                    ? `Last updated: ${new Date(lastSyncTs).toLocaleTimeString()}`
+                    : isConnected
+                    ? 'Connected — awaiting verified standard GATT/gateway telemetry'
+                    : 'BPM, SpO2, and Steps routed from connected wearables'}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6">
+              <div className="flex items-center gap-2.5">
+                <HeartPulse className="w-4 h-4 text-rose-400 shrink-0" />
+                <div>
+                  <p className="text-[11px] text-slate-400">BPM Tracker</p>
+                  <p className="text-sm font-bold text-white">
+                    {hrVal != null
+                      ? `${hrVal} bpm`
+                      : isConnected
+                      ? 'Not available from connected device'
+                      : '--'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <Wind className="w-4 h-4 text-sky-400 shrink-0" />
+                <div>
+                  <p className="text-[11px] text-slate-400">Oxygen (SpO2)</p>
+                  <p className="text-sm font-bold text-white">
+                    {spo2Val != null
+                      ? `${spo2Val}%`
+                      : isConnected
+                      ? 'Not available from connected device'
+                      : '--'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <Footprints className="w-4 h-4 text-emerald-400 shrink-0" />
+                <div>
+                  <p className="text-[11px] text-slate-400">Activity (Steps)</p>
+                  <p className="text-sm font-bold text-white">
+                    {stepsVal > 0
+                      ? stepsVal.toLocaleString()
+                      : isConnected
+                      ? 'Not available from connected device'
+                      : '--'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <button
+              onClick={() => navigate('/wearables')}
+              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-cyan-300 transition flex items-center justify-center gap-1.5 shrink-0"
+            >
+              <span>Manage Wearables</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        );
+      })()}
 
       {/* Main Grid: Weekly Chart & AI Recommendations */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

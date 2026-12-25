@@ -2,12 +2,15 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.db.session import engine, Base
+from app.db.wearable_migrations import run_wearable_migrations
 
 # Import models to ensure they are registered with SQLAlchemy Base
 from app.models import user, workout, progress
+from wearable_integration import models as wearable_models  # noqa: F401
 
-# Create DB tables automatically
+# Create DB tables automatically and run safe additive column migrations
 Base.metadata.create_all(bind=engine)
+run_wearable_migrations(engine)
 
 app = FastAPI(
     title="FitTrack AI Backend API",
@@ -26,12 +29,20 @@ app.add_middleware(
 
 # Include Routers
 from app.routers import auth, user as user_router, workouts, progress as progress_router, ai
+from wearable_integration.routes import device_routes, sync_routes, health_routes, provider_routes, compat_routes
 
 app.include_router(auth.router, prefix=settings.API_V1_STR)
 app.include_router(user_router.router, prefix=settings.API_V1_STR)
 app.include_router(workouts.router, prefix=settings.API_V1_STR)
 app.include_router(progress_router.router, prefix=settings.API_V1_STR)
 app.include_router(ai.router, prefix=settings.API_V1_STR)
+
+# Mount Universal Wearable Integration (UWI) under /api/v1 AND /api/wearables compatibility routes
+app.include_router(device_routes.router, prefix="/api/v1")
+app.include_router(sync_routes.router, prefix="/api/v1")
+app.include_router(health_routes.router, prefix="/api/v1")
+app.include_router(provider_routes.router, prefix="/api/v1")
+app.include_router(compat_routes.router, prefix=settings.API_V1_STR)
 
 @app.get("/")
 def root():
