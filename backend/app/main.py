@@ -12,10 +12,13 @@ from app.models import user, workout, progress, reminder, diet, rep_replay, wear
 from app.services.reminder_engine import reconcile_all_reminders_on_startup, process_due_reminders
 from app.services.food_catalog import ensure_schema_upgrades, seed_food_catalog
 from app.services.workout_catalog import seed_workout_catalog
+from app.services.hybrid_transport import ensure_wearable_transport_upgrades
+from app.services.bt_rfcomm_receiver import bt_receiver
 
 # Create new tables first, then safely upgrade existing SQLite columns if migrating an older DB
 Base.metadata.create_all(bind=engine)
 ensure_schema_upgrades(engine)
+ensure_wearable_transport_upgrades(engine)
 
 _startup_db = SessionLocal()
 try:
@@ -47,9 +50,15 @@ async def lifespan(app: FastAPI):
         db.close()
 
     scheduler_task = asyncio.create_task(_reminder_scheduler_loop())
+    if os.getenv("BT_RECEIVER_ENABLED", "").strip().lower() in ("1", "true", "yes"):
+        try:
+            bt_receiver.start()
+        except Exception as exc:
+            print("Bluetooth RFCOMM receiver startup warning:", exc)
     try:
         yield
     finally:
+        bt_receiver.stop()
         scheduler_task.cancel()
         try:
             await scheduler_task
@@ -76,11 +85,23 @@ app.add_middleware(
     allow_origins=_allowed_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-FitTrack-Transport"],
 )
 
 # Include Routers
-from app.routers import auth, user as user_router, workouts, progress as progress_router, ai, reminders, diet as diet_router, rep_replay as rep_replay_router, wearable as wearable_router, nutrition as nutrition_router
+from app.routers import (
+    auth,
+    user as user_router,
+    workouts,
+    progress as progress_router,
+    ai,
+    reminders,
+    diet as diet_router,
+    rep_replay as rep_replay_router,
+    wearable as wearable_router,
+    wearable_v1 as wearable_v1_router,
+    nutrition as nutrition_router,
+)
 
 app.include_router(auth.router, prefix=settings.API_V1_STR)
 app.include_router(user_router.router, prefix=settings.API_V1_STR)
@@ -91,6 +112,7 @@ app.include_router(reminders.router, prefix=settings.API_V1_STR)
 app.include_router(diet_router.router, prefix=settings.API_V1_STR)
 app.include_router(rep_replay_router.router, prefix=settings.API_V1_STR)
 app.include_router(wearable_router.router, prefix=settings.API_V1_STR)
+app.include_router(wearable_v1_router.router, prefix="/api/v1")
 app.include_router(nutrition_router.router, prefix=settings.API_V1_STR)
 
 _uploads_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "uploads"))

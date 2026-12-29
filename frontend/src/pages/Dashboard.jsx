@@ -28,6 +28,9 @@ import {
   Plus,
   Watch,
   Beef,
+  RefreshCw,
+  Battery,
+  Smartphone,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -79,6 +82,16 @@ export const Dashboard = () => {
     loadSummary();
   }, [user?.fitness_goal, loadSummary]);
 
+  // Silent periodic refresh so newly synced Android phone readings appear automatically
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadSummary(true);
+      }
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [loadSummary]);
+
   const handleGoalSwitch = async (nextGoal) => {
     if (!nextGoal || nextGoal === summary?.nutrition_summary?.goal) return;
     setSwitchingGoal(true);
@@ -113,20 +126,23 @@ export const Dashboard = () => {
 
   const nut = summary?.nutrition_summary || {};
   const health = summary?.health_snapshot || {};
+  const wearableStatus = summary?.wearable_status || {};
   const upcomingWorkouts = summary?.upcoming_workouts || [];
   const upcomingReminders = summary?.upcoming_reminders || alarmCtx?.dashboard?.upcoming || [];
   const weekly = summary?.weekly_progress || [];
   const recs = summary?.ai_recommendations || [];
 
-  // Prefer live wearable HR if actively connected & emitting
-  const liveHr = wearableCtx?.latestMetrics?.heartRateBpm;
+  // Prefer live wearable snapshot metrics if actively connected & emitting
+  const liveHr = wearableCtx?.snapshot?.metrics?.heart_rate_bpm ?? null;
   const hrDisplay = liveHr ?? health?.heart_rate?.value;
-  const hrProvenance = liveHr ? 'live' : health?.heart_rate?.provenance;
+  const hrProvenance = liveHr != null ? 'live' : health?.heart_rate?.provenance;
 
   const spo2Val = health?.spo2?.value;
   const sleepVal = health?.sleep?.value;
-  const stepsVal = wearableCtx?.latestMetrics?.steps ?? health?.steps?.value;
-  const stepsProv = wearableCtx?.latestMetrics?.steps != null ? 'live' : health?.steps?.provenance;
+  const liveSteps = wearableCtx?.snapshot?.metrics?.steps ?? null;
+  const stepsVal = liveSteps ?? health?.steps?.value;
+  const stepsProv = liveSteps != null ? 'live' : health?.steps?.provenance;
+  const totalSyncedCal = health?.total_calories?.value ?? null;
 
   const calConsumed = nut.calories_consumed ?? 0;
   const calTarget = nut.daily_calorie_target ?? null;
@@ -207,6 +223,62 @@ export const Dashboard = () => {
         ))}
       </div>
 
+      {/* Wearable Connection & Sync Status Strip */}
+      <div className="ft-card p-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-extrabold border ${
+              (wearableStatus.active_connections || 0) > 0 || wearableCtx?.snapshot?.device
+                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-700/60'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+            }`}
+          >
+            <Smartphone className="w-3.5 h-3.5" />
+            {(wearableStatus.active_connections || 0) > 0
+              ? `Wearable Linked (${wearableStatus.active_connections})`
+              : wearableCtx?.snapshot?.device
+              ? 'BLE Watch Connected'
+              : 'Wearable Not Linked'}
+          </span>
+          {wearableStatus.latest_device_name && (
+            <span className="font-bold text-navy-900 dark:text-slate-200 inline-flex items-center gap-1">
+              <Watch className="w-3.5 h-3.5 text-teal-500" />
+              {wearableStatus.latest_device_name}
+            </span>
+          )}
+          {wearableStatus.battery_level_pct != null && (
+            <span className="font-bold text-emerald-600 dark:text-emerald-300 inline-flex items-center gap-1">
+              <Battery className="w-3.5 h-3.5" />
+              {wearableStatus.battery_level_pct}%
+            </span>
+          )}
+          <span className="text-slate-500 dark:text-slate-400">
+            {wearableStatus.last_sync_at
+              ? `Last sync: ${new Date(wearableStatus.last_sync_at).toLocaleString()} (${wearableStatus.last_sync_status || 'ok'}${wearableStatus.last_transport ? ` via ${wearableStatus.last_transport.toUpperCase()}` : ''} · ${wearableStatus.total_metrics_stored || 0} records)`
+              : 'No phone sync yet'}
+          </span>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => loadSummary(true)}
+            className="ft-btn-secondary px-2.5 py-1.5 text-[11px] font-bold inline-flex items-center gap-1"
+            title="Refresh dashboard vitals"
+          >
+            <RefreshCw className="w-3 h-3" />
+            <span>Refresh</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/smartwatches')}
+            className="ft-btn-primary px-3 py-1.5 text-[11px] font-bold inline-flex items-center gap-1"
+          >
+            <Watch className="w-3 h-3" />
+            <span>{(wearableStatus.active_connections || 0) > 0 ? 'Manage' : 'Pair QR'}</span>
+          </button>
+        </div>
+      </div>
+
       {/* Primary KPI Grid (All 8 Health & Nutrition Vitals) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         {/* Calories Consumed */}
@@ -236,11 +308,16 @@ export const Dashboard = () => {
             <span className="text-2xl font-black text-navy-900 dark:text-white">{calBurned}</span>
             <span className="text-xs font-semibold text-slate-400">kcal</span>
           </div>
-          <div>
+          <div className="flex flex-wrap items-center gap-1.5">
             {health?.calories_burned?.provenance ? (
               <ProvenanceBadge kind={health.calories_burned.provenance} />
             ) : (
               <span className="text-[10px] text-slate-400">Complete a workout to log burn</span>
+            )}
+            {totalSyncedCal != null && (
+              <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                Total: {totalSyncedCal} kcal
+              </span>
             )}
           </div>
         </div>

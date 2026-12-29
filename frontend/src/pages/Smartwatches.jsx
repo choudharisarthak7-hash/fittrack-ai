@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { useWearable } from '../context/WearableContext';
 import { HealthVitalsPanel } from '../components/HealthVitalsPanel';
+import { AndroidConnectorCard } from '../components/AndroidConnectorCard';
 import {
   Watch,
   Bluetooth,
@@ -46,6 +47,7 @@ export const Smartwatches = () => {
   const [loadingAnalytics, setLoadingAnalytics] = useState(true);
   const [permissionModalDevice, setPermissionModalDevice] = useState(null);
   const [actionBanner, setActionBanner] = useState('');
+  const [vitalsRefreshTick, setVitalsRefreshTick] = useState(0);
 
   const fetchBackendAnalytics = useCallback(async () => {
     setLoadingAnalytics(true);
@@ -58,6 +60,11 @@ export const Smartwatches = () => {
       setLoadingAnalytics(false);
     }
   }, []);
+
+  const handleSyncUpdated = useCallback(() => {
+    setVitalsRefreshTick((n) => n + 1);
+    fetchBackendAnalytics();
+  }, [fetchBackendAnalytics]);
 
   useEffect(() => {
     fetchBackendAnalytics();
@@ -186,6 +193,9 @@ export const Smartwatches = () => {
         </div>
       )}
 
+      {/* 1B. NATIVE ANDROID WEARABLE CONNECTOR (QR PAIRING & v1 SYNC) */}
+      <AndroidConnectorCard onSyncUpdated={handleSyncUpdated} />
+
       {/* TWO-SIDE WATCH-TO-WEB CONNECTION METHODS */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Method 1: Direct Laptop Browser Bluetooth + boAt Diagnostic */}
@@ -243,7 +253,11 @@ export const Smartwatches = () => {
           {!bridgePairInfo ? (
             <button
               type="button"
-              onClick={() => startWebBridgePairing().catch(() => {})}
+              onClick={() =>
+                startWebBridgePairing().catch((err) =>
+                  setActionBanner(err?.response?.data?.detail || err?.message || 'Failed to generate Web Pair Code.')
+                )
+              }
               className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center gap-1.5"
             >
               <Link2 className="w-3.5 h-3.5" /> Generate Web Pair Code
@@ -554,7 +568,7 @@ export const Smartwatches = () => {
       </div>
 
       {/* 4B. HEALTH & VITALS TRACKER (HR, SpO2, Sleep, Steps, Water, Calories Burned) */}
-      <HealthVitalsPanel />
+      <HealthVitalsPanel refreshTrigger={vitalsRefreshTick} />
 
       {/* 5. EXPLICIT PERMISSION EXPLANATION MODAL */}
       {permissionModalDevice && (

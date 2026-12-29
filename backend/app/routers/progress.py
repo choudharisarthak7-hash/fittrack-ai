@@ -9,7 +9,14 @@ from app.models.user import User
 from app.models.workout import WorkoutHistory
 from app.models.progress import DailyLog, HealthMetricLog
 from app.models.diet import WaterLog, MealConsumptionLog, FoodItem
-from app.models.wearable import WearableMetricPoint
+from sqlalchemy import func
+from app.models.wearable import (
+    WearableAccountLink,
+    WearableHealthRecord,
+    WearableMetricPoint,
+    WearableSyncLog,
+    WearableV1Device,
+)
 from app.models.reminder import WorkoutReminder
 from app.schemas.schemas import WaterLogCreate, SleepLogCreate, CalorieLogCreate
 from app.schemas.diet import WaterTargetUpdate
@@ -48,6 +55,131 @@ class HealthMetricCreate(BaseModel):
     notes: Optional[str] = Field(None, max_length=255)
 
 
+def _to_epoch_ms(dt_or_str) -> float:
+    if dt_or_str is None:
+        return -1.0
+    if isinstance(dt_or_str, str):
+        try:
+            clean = dt_or_str.strip()
+            if clean.endswith("Z"):
+                clean = clean[:-1] + "+00:00"
+            dt = datetime.fromisoformat(clean)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.timestamp() * 1000.0
+        except Exception:
+            return -1.0
+    if isinstance(dt_or_str, datetime):
+        dt = dt_or_str if dt_or_str.tzinfo else dt_or_str.replace(tzinfo=timezone.utc)
+        return dt.timestamp() * 1000.0
+    return -1.0
+
+
+def _aggregate_synced_daily(rows: list[WearableHealthRecord]) -> dict[str, tuple[float, str, str]]:
+    """
+    Aggregate interval-based WearableHealthRecord rows per (local_date, source),
+    then select the max total across distinct sources to prevent double-counting
+    when multiple apps (e.g. boAt Crest + Google Fit) export to Health Connect.
+    Returns {local_date: (best_total, source_label, latest_recorded_at)}.
+    """
+    totals: dict[str, dict[str, float]] = {}
+    meta: dict[str, dict[str, tuple[float, str, str]]] = {}
+    for r in rows:
+        d = r.local_date
+        src = r.source or "wearable"
+        lbl = r.source_label or src
+        totals.setdefault(d, {})
+        totals[d][src] = totals[d].get(src, 0.0) + float(r.value or 0.0)
+        meta.setdefault(d, {})
+        prev_epoch = meta[d].get(src, (-1.0, lbl, r.recorded_at))[0]
+        if r.recorded_epoch_ms >= prev_epoch:
+            meta[d][src] = (r.recorded_epoch_ms, lbl, r.recorded_at)
+
+    out: dict[str, tuple[float, str, str]] = {}
+    for d, by_src in totals.items():
+        best_src, best_val = max(by_src.items(), key=lambda kv: kv[1])
+        _, lbl, rec_at = meta[d][best_src]
+        out[d] = (best_val, lbl, rec_at)
+    return out
+
+
+def _build_wearable_status(db: Session, user: User) -> dict:
+    active_connections = (
+        db.query(func.count(WearableAccountLink.id))
+        .filter(
+            WearableAccountLink.user_id == user.id,
+            WearableAccountLink.is_active == True,  # noqa: E712
+            WearableAccountLink.revoked_at.is_(None),
+        )
+        .scalar()
+        or 0
+    )
+    linked_devices = (
+        db.query(func.count(WearableV1Device.id))
+        .filter(WearableV1Device.user_id == user.id)
+        .scalar()
+        or 0
+    )
+    total_metrics_stored = (
+        db.query(func.count(WearableHealthRecord.id))
+        .filter(WearableHealthRecord.user_id == user.id)
+        .scalar()
+        or 0
+    )
+    last_log = (
+        db.query(WearableSyncLog)
+        .filter(WearableSyncLog.user_id == user.id)
+        .order_by(WearableSyncLog.created_at.desc(), WearableSyncLog.id.desc())
+        .first()
+    )
+    latest_link = (
+        db.query(WearableAccountLink)
+        .filter(
+            WearableAccountLink.user_id == user.id,
+            WearableAccountLink.is_active == True,  # noqa: E712
+            WearableAccountLink.revoked_at.is_(None),
+        )
+        .order_by(WearableAccountLink.last_sync_at.desc().nullslast(), WearableAccountLink.linked_at.desc())
+        .first()
+    )
+    latest_dev = (
+        db.query(WearableV1Device)
+        .filter(WearableV1Device.user_id == user.id)
+        .order_by(WearableV1Device.last_synced_at.desc().nullslast(), WearableV1Device.updated_at.desc())
+        .first()
+    )
+    latest_bat = (
+        db.query(WearableHealthRecord)
+        .filter(
+            WearableHealthRecord.user_id == user.id,
+            WearableHealthRecord.metric_type == "battery_level",
+        )
+        .order_by(WearableHealthRecord.recorded_epoch_ms.desc())
+        .first()
+    )
+    battery_pct = None
+    if latest_bat is not None:
+        battery_pct = int(round(latest_bat.value))
+    elif latest_dev is not None and latest_dev.battery_level_pct is not None:
+        battery_pct = int(latest_dev.battery_level_pct)
+
+    last_transport = (
+        (last_log.transport if last_log and last_log.transport else None)
+        or (latest_link.last_transport if latest_link and latest_link.last_transport else None)
+    )
+
+    return {
+        "active_connections": int(active_connections),
+        "linked_devices": int(linked_devices),
+        "total_metrics_stored": int(total_metrics_stored),
+        "last_sync_at": last_log.synced_at if last_log else None,
+        "last_sync_status": last_log.status if last_log else None,
+        "last_transport": last_transport,
+        "battery_level_pct": battery_pct,
+        "latest_device_name": latest_dev.device_name if latest_dev else None,
+    }
+
+
 def _latest_health_snapshot(db: Session, user: User, today_str: str) -> dict:
     """Return honest latest health metrics with explicit provenance (NEVER fabricates missing sensor readings)."""
     metrics_rows = (
@@ -62,7 +194,7 @@ def _latest_health_snapshot(db: Session, user: User, today_str: str) -> dict:
         if row.metric_type not in latest_by_type:
             latest_by_type[row.metric_type] = row
 
-    # Check real wearable metric points (prioritize live/synced wearable readings over manual if newer)
+    # Legacy live/session WearableMetricPoint readings
     latest_hr_wearable = (
         db.query(WearableMetricPoint)
         .filter(WearableMetricPoint.user_id == user.id, WearableMetricPoint.heart_rate_bpm.isnot(None))
@@ -82,38 +214,207 @@ def _latest_health_snapshot(db: Session, user: User, today_str: str) -> dict:
         .first()
     )
 
-    def pack(mtype: str, unit: str, wearable_val=None, wearable_prov=None, wearable_src=None, wearable_ts=None):
+    # Android Wearable Connector v1 synced records
+    latest_hr_v1 = (
+        db.query(WearableHealthRecord)
+        .filter(WearableHealthRecord.user_id == user.id, WearableHealthRecord.metric_type == "heart_rate")
+        .order_by(WearableHealthRecord.recorded_epoch_ms.desc())
+        .first()
+    )
+    latest_spo2_v1 = (
+        db.query(WearableHealthRecord)
+        .filter(WearableHealthRecord.user_id == user.id, WearableHealthRecord.metric_type == "spo2")
+        .order_by(WearableHealthRecord.recorded_epoch_ms.desc())
+        .first()
+    )
+    latest_bat_v1 = (
+        db.query(WearableHealthRecord)
+        .filter(WearableHealthRecord.user_id == user.id, WearableHealthRecord.metric_type == "battery_level")
+        .order_by(WearableHealthRecord.recorded_epoch_ms.desc())
+        .first()
+    )
+
+    # Interval daily aggregates from v1 synced records (today first, else most recent day)
+    def _latest_daily_v1(mtype: str, prefer_today: bool = True):
+        rows = (
+            db.query(WearableHealthRecord)
+            .filter(WearableHealthRecord.user_id == user.id, WearableHealthRecord.metric_type == mtype)
+            .order_by(WearableHealthRecord.recorded_epoch_ms.desc())
+            .limit(500)
+            .all()
+        )
+        if not rows:
+            return None
+        agg = _aggregate_synced_daily(rows)
+        if prefer_today and today_str in agg:
+            val, lbl, rec_at = agg[today_str]
+            return (val, lbl, rec_at, today_str)
+        if prefer_today:
+            return None
+        latest_day = max(agg.keys())
+        val, lbl, rec_at = agg[latest_day]
+        return (val, lbl, rec_at, latest_day)
+
+    steps_v1_today = _latest_daily_v1("steps", prefer_today=True)
+    steps_v1_any = steps_v1_today or _latest_daily_v1("steps", prefer_today=False)
+    active_cal_v1_today = _latest_daily_v1("active_calories", prefer_today=True)
+    total_cal_v1_today = _latest_daily_v1("total_calories", prefer_today=True)
+    sleep_v1_latest = _latest_daily_v1("sleep_session", prefer_today=False)
+
+    ist = timezone(timedelta(hours=5, minutes=30))
+
+    def _epoch_to_date(epoch_ms: float) -> Optional[str]:
+        if epoch_ms <= 0:
+            return None
+        return datetime.fromtimestamp(epoch_ms / 1000.0, tz=timezone.utc).astimezone(ist).strftime("%Y-%m-%d")
+
+    def pick_newest(mtype: str, unit: str, candidates: list[dict]):
         manual = latest_by_type.get(mtype)
-        if wearable_val is not None:
-            return {
-                "value": wearable_val,
-                "unit": unit,
-                "provenance": wearable_prov or "synchronized",
-                "source_name": wearable_src or "Connected Wearable",
-                "recorded_at": wearable_ts,
-                "date": today_str,
-            }
+        pool = list(candidates)
         if manual is not None:
+            pool.append(
+                {
+                    "value": round(manual.value, 1) if mtype in ("sleep", "spo2") else round(manual.value),
+                    "unit": manual.unit or unit,
+                    "provenance": manual.provenance or "manual",
+                    "source_name": manual.source_name or "Manual Entry",
+                    "recorded_at": manual.recorded_at.isoformat() if manual.recorded_at else None,
+                    "date": manual.date,
+                    "epoch_ms": _to_epoch_ms(manual.recorded_at),
+                }
+            )
+        valid = [c for c in pool if c and c.get("value") is not None]
+        if not valid:
             return {
-                "value": round(manual.value, 1) if mtype in ("sleep", "spo2") else round(manual.value),
-                "unit": manual.unit or unit,
-                "provenance": manual.provenance or "manual",
-                "source_name": manual.source_name or "Manual Entry",
-                "recorded_at": manual.recorded_at.isoformat() if manual.recorded_at else None,
-                "date": manual.date,
+                "value": None,
+                "unit": unit,
+                "provenance": None,
+                "source_name": None,
+                "recorded_at": None,
+                "date": None,
             }
+        best = max(valid, key=lambda c: c.get("epoch_ms", -1.0))
         return {
-            "value": None,
-            "unit": unit,
-            "provenance": None,
-            "source_name": None,
-            "recorded_at": None,
-            "date": None,
+            "value": best["value"],
+            "unit": best.get("unit") or unit,
+            "provenance": best.get("provenance") or "synchronized",
+            "source_name": best.get("source_name") or "Connected Wearable",
+            "recorded_at": best.get("recorded_at"),
+            "date": best.get("date"),
         }
 
-    # Today's burned calories from real DailyLog or WorkoutHistory
+    hr_cands = []
+    if latest_hr_wearable:
+        hr_cands.append({
+            "value": latest_hr_wearable.heart_rate_bpm,
+            "unit": "bpm",
+            "provenance": "live" if latest_hr_wearable.freshness == "live" else "synchronized",
+            "source_name": latest_hr_wearable.data_source,
+            "recorded_at": latest_hr_wearable.recorded_at,
+            "date": _epoch_to_date(latest_hr_wearable.recorded_epoch_ms) or today_str,
+            "epoch_ms": latest_hr_wearable.recorded_epoch_ms,
+        })
+    if latest_hr_v1:
+        hr_cands.append({
+            "value": int(round(latest_hr_v1.value)),
+            "unit": "bpm",
+            "provenance": "synchronized",
+            "source_name": latest_hr_v1.source_label or latest_hr_v1.source,
+            "recorded_at": latest_hr_v1.recorded_at,
+            "date": latest_hr_v1.local_date,
+            "epoch_ms": latest_hr_v1.recorded_epoch_ms,
+        })
+
+    spo2_cands = []
+    if latest_spo2_wearable:
+        spo2_cands.append({
+            "value": round(float(latest_spo2_wearable.spo2_pct), 1),
+            "unit": "%",
+            "provenance": "live" if latest_spo2_wearable.freshness == "live" else "synchronized",
+            "source_name": latest_spo2_wearable.data_source,
+            "recorded_at": latest_spo2_wearable.recorded_at,
+            "date": _epoch_to_date(latest_spo2_wearable.recorded_epoch_ms) or today_str,
+            "epoch_ms": latest_spo2_wearable.recorded_epoch_ms,
+        })
+    if latest_spo2_v1:
+        spo2_cands.append({
+            "value": round(float(latest_spo2_v1.value), 1),
+            "unit": "%",
+            "provenance": "synchronized",
+            "source_name": latest_spo2_v1.source_label or latest_spo2_v1.source,
+            "recorded_at": latest_spo2_v1.recorded_at,
+            "date": latest_spo2_v1.local_date,
+            "epoch_ms": latest_spo2_v1.recorded_epoch_ms,
+        })
+
+    steps_cands = []
+    if latest_steps_wearable:
+        steps_cands.append({
+            "value": latest_steps_wearable.steps,
+            "unit": "steps",
+            "provenance": "live" if latest_steps_wearable.freshness == "live" else "synchronized",
+            "source_name": latest_steps_wearable.data_source,
+            "recorded_at": latest_steps_wearable.recorded_at,
+            "date": _epoch_to_date(latest_steps_wearable.recorded_epoch_ms) or today_str,
+            "epoch_ms": latest_steps_wearable.recorded_epoch_ms,
+        })
+    if steps_v1_any:
+        val, lbl, rec_at, d_str = steps_v1_any
+        steps_cands.append({
+            "value": int(round(val)),
+            "unit": "steps",
+            "provenance": "synchronized",
+            "source_name": lbl,
+            "recorded_at": rec_at,
+            "date": d_str,
+            "epoch_ms": _to_epoch_ms(rec_at),
+        })
+
+    sleep_cands = []
+    if sleep_v1_latest:
+        val_min, lbl, rec_at, d_str = sleep_v1_latest
+        sleep_cands.append({
+            "value": round(float(val_min) / 60.0, 1),
+            "unit": "hrs",
+            "provenance": "synchronized",
+            "source_name": lbl,
+            "recorded_at": rec_at,
+            "date": d_str,
+            "epoch_ms": _to_epoch_ms(rec_at),
+        })
+
+    hr_snap = pick_newest("heart_rate", "bpm", hr_cands)
+    spo2_snap = pick_newest("spo2", "%", spo2_cands)
+    steps_snap = pick_newest("steps", "steps", steps_cands)
+    sleep_snap = pick_newest("sleep", "hrs", sleep_cands)
+
+    # Today's burned calories from real DailyLog or synced active_calories (never double-counted)
     today_dl = db.query(DailyLog).filter(DailyLog.user_id == user.id, DailyLog.date == today_str).first()
     burned_today = int(today_dl.calories_burned) if (today_dl and today_dl.calories_burned) else 0
+    synced_active_kcal = int(round(active_cal_v1_today[0])) if active_cal_v1_today else None
+    synced_total_kcal = int(round(total_cal_v1_today[0])) if total_cal_v1_today else None
+
+    if synced_active_kcal is not None and synced_active_kcal >= burned_today:
+        cal_burned_snap = {
+            "value": synced_active_kcal,
+            "unit": "kcal",
+            "target": int(user.calorie_target or 500),
+            "provenance": "synchronized",
+            "source_name": active_cal_v1_today[1],
+            "recorded_at": active_cal_v1_today[2],
+            "date": today_str,
+        }
+    else:
+        cal_burned_snap = {
+            "value": burned_today,
+            "unit": "kcal",
+            "target": int(user.calorie_target or 500),
+            "provenance": "estimated" if burned_today > 0 else None,
+            "source_name": "Workout & Activity Log" if burned_today > 0 else None,
+            "recorded_at": None,
+            "date": today_str,
+        }
+
     water_today = int(today_dl.water_ml) if (today_dl and today_dl.water_ml) else int(
         sum(
             w.amount_ml
@@ -121,37 +422,51 @@ def _latest_health_snapshot(db: Session, user: User, today_str: str) -> dict:
         )
     )
 
-    hr_snap = pack(
-        "heart_rate",
-        "bpm",
-        wearable_val=latest_hr_wearable.heart_rate_bpm if latest_hr_wearable else None,
-        wearable_prov="live" if (latest_hr_wearable and latest_hr_wearable.freshness == "live") else "synchronized",
-        wearable_src=latest_hr_wearable.data_source if latest_hr_wearable else None,
-        wearable_ts=latest_hr_wearable.recorded_at if latest_hr_wearable else None,
+    active_cal_snap = (
+        {
+            "value": synced_active_kcal,
+            "unit": "kcal",
+            "provenance": "synchronized",
+            "source_name": active_cal_v1_today[1],
+            "recorded_at": active_cal_v1_today[2],
+            "date": today_str,
+        }
+        if active_cal_v1_today
+        else {"value": None, "unit": "kcal", "provenance": None, "source_name": None, "recorded_at": None, "date": None}
     )
-    spo2_snap = pack(
-        "spo2",
-        "%",
-        wearable_val=latest_spo2_wearable.spo2_pct if latest_spo2_wearable else None,
-        wearable_prov="live" if (latest_spo2_wearable and latest_spo2_wearable.freshness == "live") else "synchronized",
-        wearable_src=latest_spo2_wearable.data_source if latest_spo2_wearable else None,
-        wearable_ts=latest_spo2_wearable.recorded_at if latest_spo2_wearable else None,
+    total_cal_snap = (
+        {
+            "value": synced_total_kcal,
+            "unit": "kcal",
+            "provenance": "synchronized",
+            "source_name": total_cal_v1_today[1],
+            "recorded_at": total_cal_v1_today[2],
+            "date": today_str,
+        }
+        if total_cal_v1_today
+        else {"value": None, "unit": "kcal", "provenance": None, "source_name": None, "recorded_at": None, "date": None}
     )
-    steps_snap = pack(
-        "steps",
-        "steps",
-        wearable_val=latest_steps_wearable.steps if latest_steps_wearable else None,
-        wearable_prov="live" if (latest_steps_wearable and latest_steps_wearable.freshness == "live") else "synchronized",
-        wearable_src=latest_steps_wearable.data_source if latest_steps_wearable else None,
-        wearable_ts=latest_steps_wearable.recorded_at if latest_steps_wearable else None,
+    battery_snap = (
+        {
+            "value": int(round(latest_bat_v1.value)),
+            "unit": "%",
+            "provenance": "synchronized",
+            "source_name": latest_bat_v1.source_label or latest_bat_v1.source,
+            "recorded_at": latest_bat_v1.recorded_at,
+            "date": latest_bat_v1.local_date,
+        }
+        if latest_bat_v1
+        else {"value": None, "unit": "%", "provenance": None, "source_name": None, "recorded_at": None, "date": None}
     )
-    sleep_snap = pack("sleep", "hrs")
 
     return {
         "heart_rate": hr_snap,
         "spo2": spo2_snap,
         "sleep": sleep_snap,
         "steps": steps_snap,
+        "active_calories": active_cal_snap,
+        "total_calories": total_cal_snap,
+        "battery_level": battery_snap,
         "water": {
             "value": water_today,
             "unit": "ml",
@@ -160,14 +475,7 @@ def _latest_health_snapshot(db: Session, user: User, today_str: str) -> dict:
             "source_name": "Hydration Log" if water_today > 0 else None,
             "date": today_str,
         },
-        "calories_burned": {
-            "value": burned_today,
-            "unit": "kcal",
-            "target": int(user.calorie_target or 500),
-            "provenance": "estimated" if burned_today > 0 else None,
-            "source_name": "Workout & Activity Log" if burned_today > 0 else None,
-            "date": today_str,
-        },
+        "calories_burned": cal_burned_snap,
     }
 
 
@@ -283,6 +591,31 @@ def get_dashboard_summary(
             if hl.source_name != "AI Workout Tracker":
                 weekly_map[hl.date]["calories"] += int(round(hl.value or 0))
 
+    # Merge synced Android Wearable Connector v1 records into weekly_map
+    synced_rows = (
+        db.query(WearableHealthRecord)
+        .filter(WearableHealthRecord.user_id == current_user.id, WearableHealthRecord.local_date >= start_str)
+        .order_by(WearableHealthRecord.recorded_epoch_ms.asc())
+        .all()
+    )
+    if synced_rows:
+        by_type: dict[str, list[WearableHealthRecord]] = {}
+        for sr in synced_rows:
+            if sr.local_date not in weekly_map:
+                continue
+            by_type.setdefault(sr.metric_type, []).append(sr)
+            if sr.metric_type == "heart_rate":
+                weekly_map[sr.local_date]["heart_rate"] = int(round(sr.value))
+            elif sr.metric_type == "spo2":
+                weekly_map[sr.local_date]["spo2"] = round(float(sr.value), 1)
+
+        for d_str, (val, _, _) in _aggregate_synced_daily(by_type.get("steps", [])).items():
+            weekly_map[d_str]["steps"] = max(weekly_map[d_str]["steps"], int(round(val)))
+        for d_str, (val, _, _) in _aggregate_synced_daily(by_type.get("sleep_session", [])).items():
+            weekly_map[d_str]["sleep_hrs"] = round(float(val) / 60.0, 1)
+        for d_str, (val, _, _) in _aggregate_synced_daily(by_type.get("active_calories", [])).items():
+            weekly_map[d_str]["calories"] = max(weekly_map[d_str]["calories"], int(round(val)))
+
     weekly_progress = list(weekly_map.values())
 
     # Synchronized personalized Workout & centralized Nutrition summary
@@ -397,6 +730,7 @@ def get_dashboard_summary(
     ]
 
     health_snapshot = _latest_health_snapshot(db, current_user, today_str)
+    wearable_status = _build_wearable_status(db, current_user)
 
     return {
         "user": user_dict,
@@ -410,6 +744,7 @@ def get_dashboard_summary(
         "upcoming_workouts": upcoming_workouts,
         "upcoming_reminders": upcoming_reminders,
         "health_snapshot": health_snapshot,
+        "wearable_status": wearable_status,
         "nutrition_summary": {
             "goal": targets["goal"],
             "plan_goal": plan.fitness_goal if plan else targets["goal"],
@@ -541,23 +876,80 @@ def get_health_metrics(
         q = q.filter(HealthMetricLog.metric_type == metric_type.strip().lower())
     rows = q.order_by(HealthMetricLog.recorded_at.desc(), HealthMetricLog.id.desc()).limit(250).all()
 
+    synced_q = db.query(WearableHealthRecord).filter(
+        WearableHealthRecord.user_id == current_user.id,
+        WearableHealthRecord.local_date >= start_str,
+    )
+    if metric_type:
+        mt_clean = metric_type.strip().lower()
+        type_map = {
+            "sleep": "sleep_session",
+            "calories_burned": "active_calories",
+        }
+        synced_rows = (
+            synced_q.filter(WearableHealthRecord.metric_type == type_map.get(mt_clean, mt_clean))
+            .order_by(WearableHealthRecord.recorded_epoch_ms.desc())
+            .limit(150)
+            .all()
+        )
+    else:
+        recent_synced = synced_q.order_by(WearableHealthRecord.recorded_epoch_ms.desc()).limit(150).all()
+        by_id = {sr.id: sr for sr in recent_synced}
+        # Ensure lower-frequency metrics (especially sleep_session) remain visible in entries
+        # even when high-volume steps/active_calories exceed 150 rows.
+        for extra_type in ("sleep_session", "spo2", "heart_rate", "total_calories", "battery_level"):
+            extra_rows = (
+                synced_q.filter(WearableHealthRecord.metric_type == extra_type)
+                .order_by(WearableHealthRecord.recorded_epoch_ms.desc())
+                .limit(14)
+                .all()
+            )
+            for sr in extra_rows:
+                by_id[sr.id] = sr
+        synced_rows = list(by_id.values())
+
+    entries = [
+        {
+            "id": r.id,
+            "metric_type": r.metric_type,
+            "value": r.value,
+            "unit": r.unit,
+            "date": r.date,
+            "provenance": r.provenance,
+            "source_name": r.source_name,
+            "notes": r.notes,
+            "recorded_at": r.recorded_at.isoformat() if r.recorded_at else None,
+            "_sort_ms": _to_epoch_ms(r.recorded_at),
+        }
+        for r in rows
+    ]
+    for sr in synced_rows:
+        display_type = "sleep" if sr.metric_type == "sleep_session" else sr.metric_type
+        display_val = round(sr.value / 60.0, 2) if sr.metric_type == "sleep_session" else round(sr.value, 2)
+        display_unit = "hrs" if sr.metric_type == "sleep_session" else ("%" if sr.metric_type in ("spo2", "battery_level") else sr.unit)
+        entries.append(
+            {
+                "id": f"sync-{sr.id}",
+                "metric_type": display_type,
+                "value": display_val,
+                "unit": display_unit,
+                "date": sr.local_date,
+                "provenance": "synchronized",
+                "source_name": sr.source_label or sr.source,
+                "notes": None,
+                "recorded_at": sr.recorded_at,
+                "_sort_ms": sr.recorded_epoch_ms,
+            }
+        )
+    entries.sort(key=lambda e: e["_sort_ms"], reverse=True)
+    for e in entries:
+        e.pop("_sort_ms", None)
+
     return {
         "days": days,
         "snapshot": _latest_health_snapshot(db, current_user, today_str),
-        "entries": [
-            {
-                "id": r.id,
-                "metric_type": r.metric_type,
-                "value": r.value,
-                "unit": r.unit,
-                "date": r.date,
-                "provenance": r.provenance,
-                "source_name": r.source_name,
-                "notes": r.notes,
-                "recorded_at": r.recorded_at.isoformat() if r.recorded_at else None,
-            }
-            for r in rows
-        ],
+        "wearable_status": _build_wearable_status(db, current_user),
+        "entries": entries[:250],
     }
 
 

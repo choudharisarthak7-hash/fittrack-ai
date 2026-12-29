@@ -12,7 +12,7 @@ const METRIC_META = [
   { key: 'calories_burned', label: 'Add Calories Burned', unit: 'kcal', Icon: Flame, color: 'text-orange-500', bg: 'bg-orange-500/10', placeholder: 'e.g. 220', min: 0, max: 10000, step: 10 },
 ];
 
-export const HealthVitalsPanel = ({ onUpdated }) => {
+export const HealthVitalsPanel = ({ onUpdated, refreshTrigger = 0 }) => {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [metricType, setMetricType] = useState('spo2');
@@ -36,7 +36,7 @@ export const HealthVitalsPanel = ({ onUpdated }) => {
 
   useEffect(() => {
     loadMetrics();
-  }, [loadMetrics]);
+  }, [loadMetrics, refreshTrigger]);
 
   const activeMeta = METRIC_META.find((m) => m.key === metricType) || METRIC_META[0];
 

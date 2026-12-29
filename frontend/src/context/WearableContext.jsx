@@ -13,9 +13,28 @@ export const WearableProviderWrapper = ({ children }) => {
   const [activeSessionUuid, setActiveSessionUuid] = useState(null);
   const [latestReport, setLatestReport] = useState(null);
   const [bridgePairInfo, setBridgePairInfo] = useState(null);
+  const [androidSyncStatus, setAndroidSyncStatus] = useState(null);
 
   const sessionUuidRef = useRef(null);
   sessionUuidRef.current = activeSessionUuid;
+
+  const refreshAndroidSyncStatus = useCallback(async () => {
+    if (!user) {
+      setAndroidSyncStatus(null);
+      return null;
+    }
+    try {
+      const res = await axios.get('/api/v1/health-sync/status');
+      setAndroidSyncStatus(res.data);
+      return res.data;
+    } catch {
+      return null;
+    }
+  }, [user]);
+
+  useEffect(() => {
+    refreshAndroidSyncStatus();
+  }, [refreshAndroidSyncStatus]);
 
   useEffect(() => {
     const unsub = wearableManager.subscribe(setSnapshot);
@@ -233,6 +252,8 @@ export const WearableProviderWrapper = ({ children }) => {
         activeSessionUuid,
         latestReport,
         bridgePairInfo,
+        androidSyncStatus,
+        refreshAndroidSyncStatus,
         connectDevice,
         disconnectDevice,
         startWebBridgePairing,
