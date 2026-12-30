@@ -10,8 +10,10 @@ import {
   analyzePose,
   calculateLandmarkConfidence,
   smoothLandmarksAdaptive,
+  smoothLandmarksForDisplay,
   resolveExerciseSpec,
   getCameraViewCompatibility,
+  resetPositionReadinessState,
   ALL_SUPPORTED_EXERCISES,
 } from '../utils/poseAnalyzer';
 import { voiceCoach } from '../utils/voiceCoach';
@@ -98,13 +100,27 @@ export const AICameraWorkout = () => {
   const lastVideoTimeRef = useRef(-1);
   const frameCaptureStartRef = useRef(0);
   const landmarkFilterRef = useRef({ prev: null, missingCounts: {} });
+  const displayFilterRef = useRef({ prev: null, missingCounts: {} });
   const poseStateRef = useRef({});
   const calibrationRef = useRef(null);
   const stableFramesRef = useRef(0);
   const lostTrackingFramesRef = useRef(0);
+  const cameraSessionIdRef = useRef(0);
+  const poseInitPromiseRef = useRef(null);
 
   // Telemetry & Session Refs
-  const fpsCounterRef = useRef({ frames: 0, lastWindowMs: performance.now() });
+  const fpsCounterRef = useRef({
+    frames: 0,
+    cameraFrames: 0,
+    renderFrames: 0,
+    inferSumMs: 0,
+    inferSamples: 0,
+    renderSumMs: 0,
+    droppedFrames: 0,
+    slowStreak: 0,
+    lastWindowMs: performance.now(),
+  });
+  const modelComplexityRef = useRef(0);
   const lastHudSyncMsRef = useRef(0);
   const workoutStartMsRef = useRef(Date.now());
   const formScoreAggRef = useRef({ sum: 0, count: 0 });
@@ -226,6 +242,10 @@ export const AICameraWorkout = () => {
     formScore: 95,
   });
   const lastNoPersonSpeechRef = useRef(0);
+  const lastAlertBeepMsRef = useRef(0);
+  const lastAlertFaultKeyRef = useRef('');
+  const lastWarnKeyRef = useRef(null);
+  const lastInstKeyRef = useRef('correct_form_msg');
 
   const updateCameraState = (newState) => {
     cameraStateRef.current = newState;
@@ -257,7 +277,8 @@ export const AICameraWorkout = () => {
     setViewGuidance(localizedGuide);
     if (cameraStateRef.current === 'EXERCISE_ACTIVE') {
       setStatusLabel(translate(language, 'exercise_active'));
-      setInstruction(translate(language, 'correct_form_msg'));
+      setWarning(lastWarnKeyRef.current ? translate(language, lastWarnKeyRef.current) : null);
+      setInstruction(translate(language, lastInstKeyRef.current || 'correct_form_msg'));
     } else if (cameraStateRef.current === 'PAUSED') {
       setStatusLabel(translate(language, 'workout_paused'));
     } else if (cameraStateRef.current === 'CAMERA_OFF' || cameraStateRef.current === 'DETECTING_PERSON') {
@@ -318,6 +339,8 @@ export const AICameraWorkout = () => {
 
   const resetSessionCounters = () => {
     poseStateRef.current = {};
+    landmarkFilterRef.current = { prev: null, missingCounts: {} };
+    displayFilterRef.current = { prev: null, missingCounts: {} };
     calibrationRef.current = null;
     stableFramesRef.current = 0;
     lostTrackingFramesRef.current = 0;
@@ -352,6 +375,11 @@ export const AICameraWorkout = () => {
       formScore: 95,
     };
     lastNoPersonSpeechRef.current = 0;
+    lastAlertBeepMsRef.current = 0;
+    lastAlertFaultKeyRef.current = '';
+    lastWarnKeyRef.current = null;
+    lastInstKeyRef.current = 'correct_form_msg';
+    resetPositionReadinessState();
   };
 
   const handleSelectExercise = (nextName) => {
@@ -433,11 +461,22 @@ export const AICameraWorkout = () => {
   };
 
   const startCameraPipeline = async () => {
+    const sessionId = ++cameraSessionIdRef.current;
     voiceCoach.initAudio();
+    lastHudSyncMsRef.current = 0;
+    fpsCounterRef.current.lastWindowMs = performance.now();
+    setConfidence(0);
+    setHasPose(false);
+    setLandmarkCount(0);
     updateCameraState('CAMERA_STARTING');
     setStatusLabel(t('camera_starting'));
     setInstruction(t('camera_starting'));
     setCameraError('');
+
+    // Pre-warm MediaPipe WASM and Lite Pose model in parallel with webcam startup
+    if (!poseEngineRef.current) {
+      initMediaPipePose(false);
+    }
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -450,25 +489,57 @@ export const AICameraWorkout = () => {
         audio: false,
       });
 
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.onloadedmetadata = () => {
-          videoRef.current.play();
-          updateCameraState('DETECTING_PERSON');
-          setStatusLabel(tLive('detecting_person'));
-          setInstruction(tLive('please_stand_in_frame'));
-          initMediaPipePose();
-        };
+      if (sessionId !== cameraSessionIdRef.current || !videoRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
+      const videoEl = videoRef.current;
+      let metadataStarted = false;
+      const beginVideoTracking = async () => {
+        if (metadataStarted || sessionId !== cameraSessionIdRef.current || !videoRef.current) return;
+        metadataStarted = true;
+        try {
+          await videoEl.play();
+        } catch (playErr) {
+          console.warn('Video autoplay warning:', playErr);
+        }
+        if (sessionId !== cameraSessionIdRef.current) return;
+        updateCameraState('DETECTING_PERSON');
+        setStatusLabel(tLive('detecting_person'));
+        setInstruction(tLive('please_stand_in_frame'));
+        if (poseInitPromiseRef.current) {
+          try {
+            await poseInitPromiseRef.current;
+          } catch (_) {}
+        }
+        if (sessionId !== cameraSessionIdRef.current) return;
+        initMediaPipePose(true);
+      };
+
+      videoEl.srcObject = stream;
+      videoEl.onloadedmetadata = beginVideoTracking;
+      if (videoEl.readyState >= 1) {
+        beginVideoTracking();
       }
     } catch (err) {
+      if (sessionId !== cameraSessionIdRef.current) return;
       console.error('Camera Access Error:', err);
       updateCameraState('CAMERA_OFF');
       setCameraError(tLive('camera_permission_required'));
     }
   };
 
-  const initMediaPipePose = () => {
+  const initMediaPipePose = (startLoopImmediately = true) => {
     try {
+      if (poseEngineRef.current) {
+        poseEngineRef.current.onResults(onPoseResults);
+        if (startLoopImmediately) {
+          startSynchronizedFrameLoop();
+        }
+        return;
+      }
+
       const PoseClass =
         mpPose?.Pose ||
         mpPose?.default?.Pose ||
@@ -479,20 +550,30 @@ export const AICameraWorkout = () => {
       }
 
       const pose = new PoseClass({
-        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`,
+        locateFile: (file) => `/mediapipe/pose/${file}`,
       });
 
       pose.setOptions({
-        modelComplexity: 1,
+        modelComplexity: 0,
         smoothLandmarks: false,
         enableSegmentation: false,
-        minDetectionConfidence: 0.6,
-        minTrackingConfidence: 0.6,
+        minDetectionConfidence: 0.5,
+        minTrackingConfidence: 0.5,
       });
+      modelComplexityRef.current = 0;
 
       pose.onResults(onPoseResults);
       poseEngineRef.current = pose;
-      startSynchronizedFrameLoop();
+      if (typeof pose.initialize === 'function') {
+        poseInitPromiseRef.current = Promise.resolve(pose.initialize()).catch((err) => {
+          console.warn('MediaPipe pre-initialization fallback:', err);
+        });
+      } else {
+        poseInitPromiseRef.current = Promise.resolve();
+      }
+      if (startLoopImmediately) {
+        startSynchronizedFrameLoop();
+      }
     } catch (err) {
       console.error('Failed to initialize MediaPipe Pose landmarker', err);
       setCameraError(tLive('camera_permission_required'));
@@ -500,6 +581,8 @@ export const AICameraWorkout = () => {
   };
 
   const stopCameraPipeline = () => {
+    cameraSessionIdRef.current += 1;
+    poseInitPromiseRef.current = null;
     if (positionTimeoutRef.current) {
       clearTimeout(positionTimeoutRef.current);
       positionTimeoutRef.current = null;
@@ -540,10 +623,11 @@ export const AICameraWorkout = () => {
     const video = videoRef.current;
     if (!video) return;
 
-    const submitLatestFrame = async () => {
+    const submitLatestFrame = (videoFrameTimeOverride = null) => {
+      const activeVideo = videoRef.current;
       if (
-        !videoRef.current ||
-        videoRef.current.readyState < 2 ||
+        !activeVideo ||
+        activeVideo.readyState < 2 ||
         !poseEngineRef.current ||
         isPausedRef.current ||
         cameraStateRef.current === 'WORKOUT_COMPLETED' ||
@@ -552,12 +636,23 @@ export const AICameraWorkout = () => {
         return;
       }
 
-      if (inputModeRef.current === 'video' && (videoRef.current.paused || videoRef.current.ended)) {
+      if (inputModeRef.current === 'video' && (activeVideo.paused || activeVideo.ended)) {
         return;
       }
 
-      const currentVideoTime = videoRef.current.currentTime;
-      if (isProcessingFrameRef.current || currentVideoTime === lastVideoTimeRef.current) {
+      const currentVideoTime =
+        typeof videoFrameTimeOverride === 'number' ? videoFrameTimeOverride : activeVideo.currentTime;
+      const isDuplicateVideoFrame =
+        inputModeRef.current === 'video' && currentVideoTime === lastVideoTimeRef.current;
+      if (isDuplicateVideoFrame) {
+        return;
+      }
+
+      fpsCounterRef.current.cameraFrames += 1;
+
+      if (isProcessingFrameRef.current) {
+        // Skip stale intermediate frames while MediaPipe is busy so only the freshest frame runs
+        fpsCounterRef.current.droppedFrames += 1;
         return;
       }
 
@@ -565,38 +660,39 @@ export const AICameraWorkout = () => {
       lastVideoTimeRef.current = currentVideoTime;
       frameCaptureStartRef.current = performance.now();
 
-      try {
-        await poseEngineRef.current.send({ image: videoRef.current });
-      } catch (e) {
-        console.warn('Frame processing error:', e);
-      } finally {
-        isProcessingFrameRef.current = false;
-      }
+      Promise.resolve(poseEngineRef.current.send({ image: activeVideo }))
+        .catch((e) => {
+          console.warn('Frame processing error:', e);
+        })
+        .finally(() => {
+          isProcessingFrameRef.current = false;
+        });
     };
 
     if (typeof video.requestVideoFrameCallback === 'function') {
-      const onVideoFrame = async () => {
-        await submitLatestFrame();
+      const onVideoFrame = (_now, metadata) => {
         if (videoRef.current && cameraStateRef.current !== 'CAMERA_OFF') {
+          // Schedule next camera frame immediately without waiting for MediaPipe inference to finish
           loopHandleRef.current = {
             type: 'rvfc',
             id: videoRef.current.requestVideoFrameCallback(onVideoFrame),
           };
         }
+        submitLatestFrame(metadata?.mediaTime ?? null);
       };
       loopHandleRef.current = {
         type: 'rvfc',
         id: video.requestVideoFrameCallback(onVideoFrame),
       };
     } else {
-      const onAnimationFrame = async () => {
-        await submitLatestFrame();
+      const onAnimationFrame = () => {
         if (cameraStateRef.current !== 'CAMERA_OFF') {
           loopHandleRef.current = {
             type: 'raf',
             id: requestAnimationFrame(onAnimationFrame),
           };
         }
+        submitLatestFrame();
       };
       loopHandleRef.current = {
         type: 'raf',
@@ -611,16 +707,49 @@ export const AICameraWorkout = () => {
 
     const fpsWin = fpsCounterRef.current;
     fpsWin.frames += 1;
+    fpsWin.inferSumMs += frameLatency;
+    fpsWin.inferSamples += 1;
+    if (frameLatency >= 52) {
+      fpsWin.slowStreak += 1;
+    } else {
+      fpsWin.slowStreak = 0;
+    }
+
+    // Automatically downshift MediaPipe complexity (1 -> 0) on constrained devices so live skeleton keeps up with motion
+    if (
+      inputModeRef.current === 'camera' &&
+      modelComplexityRef.current === 1 &&
+      fpsWin.slowStreak >= 10 &&
+      poseEngineRef.current
+    ) {
+      try {
+        poseEngineRef.current.setOptions({
+          modelComplexity: 0,
+          smoothLandmarks: false,
+          enableSegmentation: false,
+          minDetectionConfidence: 0.55,
+          minTrackingConfidence: 0.55,
+        });
+        modelComplexityRef.current = 0;
+        fpsWin.slowStreak = 0;
+      } catch (_) {}
+    }
+
     const elapsedWin = nowMs - fpsWin.lastWindowMs;
     let measuredFps = null;
     if (elapsedWin >= 500) {
       measuredFps = Math.round((fpsWin.frames * 1000) / elapsedWin);
       fpsWin.frames = 0;
+      fpsWin.cameraFrames = 0;
+      fpsWin.renderFrames = 0;
+      fpsWin.inferSumMs = 0;
+      fpsWin.inferSamples = 0;
+      fpsWin.renderSumMs = 0;
       fpsWin.lastWindowMs = nowMs;
     }
 
     if (!results || !results.poseLandmarks || results.poseLandmarks.length < 29) {
-      handleTemporaryOrFullTrackingLoss(frameLatency, measuredFps);
+      handleTemporaryOrFullTrackingLoss(frameLatency, measuredFps, 0, 0);
       return;
     }
 
@@ -630,9 +759,24 @@ export const AICameraWorkout = () => {
     );
     landmarkFilterRef.current = filterState;
 
+    const { landmarks: displayLms, filterState: nextDisplayFilter } = smoothLandmarksForDisplay(
+      results.poseLandmarks,
+      displayFilterRef.current
+    );
+    displayFilterRef.current = nextDisplayFilter;
+    const visualLandmarks = displayLms || smoothedLms;
+
+    const drawSyncedSkeleton = (opts) => {
+      const renderMs = skeletonRef.current?.draw(visualLandmarks, opts) || 0;
+      fpsCounterRef.current.renderFrames += 1;
+      fpsCounterRef.current.renderSumMs += renderMs;
+      return renderMs;
+    };
+
     const realConfidence = calculateLandmarkConfidence(smoothedLms, exerciseNameRef.current);
-    if (realConfidence < 45) {
-      handleTemporaryOrFullTrackingLoss(frameLatency, measuredFps);
+    const isInSetupPhase = cameraStateRef.current !== 'EXERCISE_ACTIVE';
+    if (realConfidence < (isInSetupPhase ? 20 : 45)) {
+      handleTemporaryOrFullTrackingLoss(frameLatency, measuredFps, realConfidence, smoothedLms.length);
       return;
     }
 
@@ -651,7 +795,7 @@ export const AICameraWorkout = () => {
 
     if (!posCheck.isReady && cameraStateRef.current !== 'EXERCISE_ACTIVE') {
       stableFramesRef.current = 0;
-      skeletonRef.current?.draw(smoothedLms, {
+      drawSyncedSkeleton({
         statusLevel: 'yellow',
         isFormCorrect: false,
         errorJoints: [],
@@ -660,28 +804,31 @@ export const AICameraWorkout = () => {
       });
 
       updateCameraState('CHECKING_POSITION');
-      setHasPose(true);
-      setLandmarkCount(smoothedLms.length);
-      setConfidence(realConfidence);
-      setLatencyMs(frameLatency);
-      if (measuredFps !== null) setFps(measuredFps);
-      setCameraPositionStatus('ADJUST_CAMERA');
-      setRecommendedView(posCheck.recommendedView);
-      if (posCheck.viewCompatibility) setViewCompatibility(posCheck.viewCompatibility);
-      setViewGuidance(
-        getLocalizedViewGuidance(posCheck.recommendedView, posCheck.viewGuidance, languageRef.current)
-      );
-      setStatusLabel(tLive('checking_position'));
-      setStatusLevel('yellow');
-      setWarning(tLive(posCheck.instruction));
-      const instKey = posCheck.instruction === 'warn_front_view_required_side'
-        ? 'warn_front_view_required_side_inst'
-        : posCheck.instruction === 'warn_adjust_camera'
-        ? 'warn_adjust_camera_inst'
-        : posCheck.instruction;
-      setInstruction(tLive(instKey));
-      setErrorJoints([]);
-      setIsFormCorrect(false);
+      if (nowMs - lastHudSyncMsRef.current >= 70 || measuredFps !== null) {
+        lastHudSyncMsRef.current = nowMs;
+        setHasPose(true);
+        setLandmarkCount(smoothedLms.length);
+        setConfidence(realConfidence);
+        setLatencyMs(frameLatency);
+        if (measuredFps !== null) setFps(measuredFps);
+        setCameraPositionStatus('ADJUST_CAMERA');
+        setRecommendedView(posCheck.recommendedView);
+        if (posCheck.viewCompatibility) setViewCompatibility(posCheck.viewCompatibility);
+        setViewGuidance(
+          getLocalizedViewGuidance(posCheck.recommendedView, posCheck.viewGuidance, languageRef.current)
+        );
+        setStatusLabel(tLive('checking_position'));
+        setStatusLevel('yellow');
+        setWarning(tLive(posCheck.instruction));
+        const instKey = posCheck.instruction === 'warn_front_view_required_side'
+          ? 'warn_front_view_required_side_inst'
+          : posCheck.instruction === 'warn_adjust_camera'
+          ? 'warn_adjust_camera_inst'
+          : posCheck.instruction;
+        setInstruction(tLive(instKey));
+        setErrorJoints([]);
+        setIsFormCorrect(false);
+      }
 
       if (posCheck.shouldSpeak) {
         const critEvent = eventManagerRef.current.emitFormWarning({
@@ -692,7 +839,9 @@ export const AICameraWorkout = () => {
           critical: posCheck.instruction === 'warn_front_view_required_side',
         });
         const spoke = critEvent ? voiceCoach.handleWorkoutEvent(critEvent.event) : false;
-        voiceCoach.playAlertSound();
+        if (spoke || posCheck.instruction === 'warn_front_view_required_side') {
+          voiceCoach.playAlertSound();
+        }
         voiceEventRef.current = posCheck.instruction;
         if (inputModeRef.current === 'video' && validationTrackerRef.current && spoke) {
           recordValidationFrame(validationTrackerRef.current, { detected: true, confidence: realConfidence }, {
@@ -713,7 +862,7 @@ export const AICameraWorkout = () => {
       cameraStateRef.current !== 'EXERCISE_ACTIVE' &&
       cameraStateRef.current !== 'POSITION_READY'
     ) {
-      skeletonRef.current?.draw(smoothedLms, {
+      drawSyncedSkeleton({
         statusLevel: 'yellow',
         isFormCorrect: true,
         errorJoints: [],
@@ -734,7 +883,7 @@ export const AICameraWorkout = () => {
 
     // 2. Transition to POSITION_READY -> EXERCISE_ACTIVE
     if (cameraStateRef.current === 'CHECKING_POSITION' || cameraStateRef.current === 'DETECTING_PERSON') {
-      skeletonRef.current?.draw(smoothedLms, {
+      drawSyncedSkeleton({
         statusLevel: 'green',
         isFormCorrect: true,
         errorJoints: [],
@@ -761,7 +910,7 @@ export const AICameraWorkout = () => {
     }
 
     if (cameraStateRef.current !== 'EXERCISE_ACTIVE') {
-      skeletonRef.current?.draw(smoothedLms, {
+      drawSyncedSkeleton({
         statusLevel: 'green',
         isFormCorrect: true,
         errorJoints: [],
@@ -779,6 +928,7 @@ export const AICameraWorkout = () => {
     // 3. EXERCISE ACTIVE - Universal Exercise Engine
     const analysis = analyzePose(smoothedLms, exerciseNameRef.current, poseStateRef.current, {
       calibration: calibrationRef.current,
+      nowMs,
       ...viewOptions,
     });
     poseStateRef.current = analysis.newState;
@@ -826,7 +976,7 @@ export const AICameraWorkout = () => {
     const effectiveIsFormCorrect = useSticky ? false : analysis.isFormCorrect;
     const effectiveErrorJoints = useSticky ? stickyFeedbackRef.current.errorJoints : (analysis.errorJoints || []);
 
-    skeletonRef.current?.draw(smoothedLms, {
+    drawSyncedSkeleton({
       statusLevel: effectiveStatusLevel,
       isFormCorrect: effectiveIsFormCorrect,
       errorJoints: effectiveErrorJoints,
@@ -867,6 +1017,7 @@ export const AICameraWorkout = () => {
         warningMsg: warnMsg || '',
         instructionMsg: instMsg || '',
         targetReps: targetRepsRef.current,
+        frameTimestampMs: nowMs,
       });
 
       if (committed) {
@@ -895,7 +1046,15 @@ export const AICameraWorkout = () => {
         language: languageRef.current,
       });
       const spoke = warnEvent ? voiceCoach.handleWorkoutEvent(warnEvent.event) : false;
-      if (analysis.statusLevel === 'red') {
+      const nowWall = Date.now();
+      if (
+        analysis.statusLevel === 'red' &&
+        (spoke ||
+          (analysis.warning !== lastAlertFaultKeyRef.current && nowWall - lastAlertBeepMsRef.current > 2000) ||
+          nowWall - lastAlertBeepMsRef.current > 3500)
+      ) {
+        lastAlertBeepMsRef.current = nowWall;
+        lastAlertFaultKeyRef.current = analysis.warning;
         voiceCoach.playAlertSound();
       }
       voiceEventRef.current = `WARN: ${analysis.warning}`;
@@ -907,6 +1066,7 @@ export const AICameraWorkout = () => {
         };
       }
     } else if (analysis.isFormCorrect && !analysis.warning && !useSticky) {
+      lastAlertFaultKeyRef.current = '';
       voiceCoach.clearWarningOnCorrect();
     }
 
@@ -943,6 +1103,8 @@ export const AICameraWorkout = () => {
           : (tLive(analysis.statusLabel) || tLive('exercise_active'))
       );
       setStatusLevel(effectiveStatusLevel || 'green');
+      lastWarnKeyRef.current = useSticky ? lastWarnKeyRef.current : (analysis.warning || null);
+      lastInstKeyRef.current = useSticky ? lastInstKeyRef.current : (analysis.instruction || 'correct_form_msg');
       setWarning(useSticky ? stickyFeedbackRef.current.warning : warnMsg);
       setInstruction(useSticky ? stickyFeedbackRef.current.instruction : instMsg);
       setErrorJoints(effectiveErrorJoints);
@@ -1015,17 +1177,56 @@ export const AICameraWorkout = () => {
     return spoke;
   };
 
-  const handleTemporaryOrFullTrackingLoss = (frameLatency, measuredFps) => {
+  const handleTemporaryOrFullTrackingLoss = (
+    frameLatency,
+    measuredFps,
+    detectedConfidence = 0,
+    detectedLandmarkCount = 0
+  ) => {
     lostTrackingFramesRef.current += 1;
+    const hasPartialPose = detectedLandmarkCount >= 29 && detectedConfidence > 0;
     // Allow brief 1-5 frame temporary occlusion without destroying in-progress rep state
     if (lostTrackingFramesRef.current <= 5) {
+      if (cameraStateRef.current !== 'EXERCISE_ACTIVE' || hasPartialPose) {
+        setHasPose(hasPartialPose);
+        setLandmarkCount(detectedLandmarkCount);
+        setConfidence(detectedConfidence);
+        setLatencyMs(frameLatency);
+        if (measuredFps !== null) setFps(measuredFps);
+      }
       if (inputModeRef.current === 'video' && validationTrackerRef.current) {
-        recordValidationFrame(validationTrackerRef.current, { detected: false, confidence: 0 });
+        recordValidationFrame(validationTrackerRef.current, { detected: false, confidence: detectedConfidence });
       }
       return;
     }
 
-    if (lostTrackingFramesRef.current === 8 && cameraStateRef.current === 'EXERCISE_ACTIVE') {
+    // Extended grace window (frames 6..18): pause live tracking gracefully and clear stale skeleton,
+    // while preserving in-progress poseStateRef so brief occlusions don't lose active rep progress.
+    if (lostTrackingFramesRef.current <= 18 && cameraStateRef.current === 'EXERCISE_ACTIVE') {
+      skeletonRef.current?.clear();
+      if (poseStateRef.current) {
+        poseStateRef.current = {
+          ...poseStateRef.current,
+          lastTickMs: performance.now(),
+          concentricStallStartMs: 0,
+          eccentricStallStartMs: 0,
+        };
+      }
+      setHasPose(hasPartialPose);
+      setLandmarkCount(detectedLandmarkCount);
+      setConfidence(detectedConfidence);
+      setLatencyMs(frameLatency);
+      if (measuredFps !== null) setFps(measuredFps);
+      setCameraPositionStatus(hasPartialPose ? 'ADJUST_CAMERA' : 'NO_PERSON');
+      setStatusLabel(tLive(hasPartialPose ? 'checking_position' : 'position_lost'));
+      setInstruction(tLive(hasPartialPose ? 'warn_adjust_camera_inst' : 'please_stand_in_frame'));
+      if (inputModeRef.current === 'video' && validationTrackerRef.current) {
+        recordValidationFrame(validationTrackerRef.current, { detected: false, confidence: detectedConfidence });
+      }
+      return;
+    }
+
+    if (lostTrackingFramesRef.current === 19 && cameraStateRef.current === 'EXERCISE_ACTIVE') {
       repRecorderRef.current.onRepEvent({
         nowMs: performance.now(),
         exerciseName: exerciseNameRef.current,
@@ -1036,27 +1237,35 @@ export const AICameraWorkout = () => {
 
     skeletonRef.current?.clear();
     landmarkFilterRef.current = { prev: null, missingCounts: {} };
+    displayFilterRef.current = { prev: null, missingCounts: {} };
     poseStateRef.current = {};
     stableFramesRef.current = 0;
 
-    setHasPose(false);
-    setLandmarkCount(0);
-    setConfidence(0);
+    setHasPose(hasPartialPose);
+    setLandmarkCount(detectedLandmarkCount);
+    setConfidence(detectedConfidence);
     setLatencyMs(frameLatency);
     if (measuredFps !== null) setFps(measuredFps);
-    setCameraPositionStatus('NO_PERSON');
+    setCameraPositionStatus(hasPartialPose ? 'ADJUST_CAMERA' : 'NO_PERSON');
     setIsFormCorrect(false);
     setStatusLevel('yellow');
     setErrorJoints([]);
 
     if (cameraStateRef.current !== 'PAUSED' && cameraStateRef.current !== 'WORKOUT_COMPLETED') {
-      updateCameraState('DETECTING_PERSON');
-      setStatusLabel(tLive('person_not_detected'));
-      setInstruction(tLive('please_stand_in_frame'));
-      setWarning(tLive('person_not_detected'));
-      if (Date.now() - lastNoPersonSpeechRef.current > 6000) {
-        lastNoPersonSpeechRef.current = Date.now();
-        voiceCoach.speak(tLive('please_stand_in_frame'), false, languageRef.current, false);
+      if (hasPartialPose) {
+        updateCameraState('CHECKING_POSITION');
+        setStatusLabel(tLive('checking_position'));
+        setInstruction(tLive('warn_adjust_camera_inst'));
+        setWarning(tLive('warn_adjust_camera'));
+      } else {
+        updateCameraState('DETECTING_PERSON');
+        setStatusLabel(tLive('person_not_detected'));
+        setInstruction(tLive('please_stand_in_frame'));
+        setWarning(tLive('person_not_detected'));
+        if (Date.now() - lastNoPersonSpeechRef.current > 6000) {
+          lastNoPersonSpeechRef.current = Date.now();
+          voiceCoach.speak(tLive('please_stand_in_frame'), false, languageRef.current, false);
+        }
       }
     }
   };
@@ -1183,6 +1392,14 @@ export const AICameraWorkout = () => {
         }
       } else {
         updateCameraState('EXERCISE_ACTIVE');
+        if (poseStateRef.current) {
+          poseStateRef.current = {
+            ...poseStateRef.current,
+            lastTickMs: typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now(),
+            concentricStallStartMs: 0,
+            eccentricStallStartMs: 0,
+          };
+        }
         setStatusLabel(tLive('exercise_active'));
         voiceCoach.speakWorkoutResume(languageRef.current);
         if (inputModeRef.current === 'video' && videoRef.current) {
@@ -1315,22 +1532,26 @@ export const AICameraWorkout = () => {
   return (
     <div
       ref={containerRef}
-      className="ft-force-dark relative w-full h-[calc(100vh-100px)] min-h-[540px] bg-slate-950 rounded-3xl overflow-hidden border border-slate-800 shadow-2xl flex items-center justify-center"
+      data-testid="ai-camera-skeleton-view"
+      className="ft-force-dark relative w-full h-[calc(100dvh-82px)] sm:h-[calc(100vh-88px)] min-h-[520px] bg-slate-950 rounded-2xl sm:rounded-3xl overflow-hidden border border-slate-800 shadow-2xl"
     >
-      <video
-        ref={videoRef}
-        playsInline
-        muted
-        className={`w-full h-full object-cover ${inputMode === 'camera' ? 'transform -scale-x-100' : ''}`}
-      />
+      <div className="relative w-full h-full overflow-hidden bg-slate-950">
+        <video
+          ref={videoRef}
+          playsInline
+          muted
+          data-testid="ai-camera-video"
+          className={`w-full h-full object-cover ${inputMode === 'camera' ? 'transform -scale-x-100' : ''}`}
+        />
 
-      <SkeletonOverlay
-        ref={skeletonRef}
-        isFormCorrect={isFormCorrect}
-        statusLevel={statusLevel}
-        errorJoints={errorJoints}
-        mirrored={inputMode === 'camera'}
-      />
+        <SkeletonOverlay
+          ref={skeletonRef}
+          isFormCorrect={isFormCorrect}
+          statusLevel={statusLevel}
+          errorJoints={errorJoints}
+          mirrored={inputMode === 'camera'}
+        />
+      </div>
 
       {/* Developer Debugging Panel (Task 5) */}
       {showDebug && (inputMode !== 'video' || isRunningVideoTest) && (
@@ -1585,7 +1806,7 @@ export const AICameraWorkout = () => {
       )}
 
       {/* Independent Smartwatch Health Widget Overlay */}
-      <div className="pointer-events-none absolute top-24 right-4 z-30">
+      <div className="pointer-events-none absolute top-32 sm:top-36 right-4 z-30">
         <WearableCameraWidget
           exerciseName={exerciseName}
           isPaused={isPaused}

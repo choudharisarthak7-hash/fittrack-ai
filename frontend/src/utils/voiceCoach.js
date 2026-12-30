@@ -221,16 +221,16 @@ export class VoiceCoach {
 
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(520, this.audioCtx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(240, this.audioCtx.currentTime + 0.24);
+    osc.frequency.exponentialRampToValueAtTime(240, this.audioCtx.currentTime + 0.14);
 
     gain.gain.setValueAtTime(0.22, this.audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.01, this.audioCtx.currentTime + 0.24);
+    gain.gain.exponentialRampToValueAtTime(0.01, this.audioCtx.currentTime + 0.14);
 
     osc.connect(gain);
     gain.connect(this.audioCtx.destination);
 
     osc.start();
-    osc.stop(this.audioCtx.currentTime + 0.24);
+    osc.stop(this.audioCtx.currentTime + 0.14);
     this.lastSoundStatus = 'PLAYED';
     this.lastSoundAt = Date.now();
     this.notifyListeners();
@@ -508,6 +508,10 @@ export class VoiceCoach {
 
     const myToken = (this._activeToken += 1);
     const eventPriority = meta?.priority ?? (isWarning ? VOICE_PRIORITY.INCORRECT_FORM : VOICE_PRIORITY.REP_COUNT);
+    // Reserve active slot synchronously so back-to-back calls (e.g. REP_CORRECT + ENCOURAGEMENT)
+    // before queueMicrotask(dispatchSpeak) see this active priority cleanly.
+    this._activePriority = eventPriority;
+    this._activeEvent = meta?.event || null;
 
     const utterance = new UtteranceCtor(text);
     utterance.lang = voiceStatus.resolvedLangCode;
@@ -524,6 +528,7 @@ export class VoiceCoach {
       this.isSpeakingWarning = false;
       this._activePriority = null;
       this._activeEvent = null;
+      this._activeUtterance = null;
       this.lastVoiceStatus = 'SPOKEN';
       if (this._watchdogTimer) {
         clearTimeout(this._watchdogTimer);
@@ -537,6 +542,7 @@ export class VoiceCoach {
       this.isSpeakingWarning = false;
       this._activePriority = null;
       this._activeEvent = null;
+      this._activeUtterance = null;
       this.lastVoiceError = String(ev?.error || 'speech_error');
       this.lastVoiceStatus = ev?.error === 'not-allowed' ? 'BLOCKED' : 'ERROR';
       if (this._watchdogTimer) {
@@ -555,6 +561,7 @@ export class VoiceCoach {
       this.isSpeakingWarning = isWarning;
       this._activePriority = eventPriority;
       this._activeEvent = meta?.event || null;
+      this._activeUtterance = utterance;
       this.lastVoiceStatus = 'SPEAKING';
       this.lastVoiceError = '';
       this.lastSpokenText = text;
@@ -567,6 +574,7 @@ export class VoiceCoach {
           this.isSpeakingWarning = false;
           this._activePriority = null;
           this._activeEvent = null;
+          this._activeUtterance = null;
           this._drainQueue();
         }, 8000);
       }
@@ -579,7 +587,19 @@ export class VoiceCoach {
       this._pendingSpeakTimer = null;
     }
 
-    if (this.isBrowserSynth && cancelledActive) {
+    // Avoid overlapping warning sound effects (140ms alert chirp) with the first words of speech
+    const sinceBeepMs = this.lastSoundAt > 0 ? Date.now() - this.lastSoundAt : 9999;
+    const beepOverlapGuardMs =
+      this.isBrowserSynth && this.audioCtx && isWarning && sinceBeepMs >= 0 && sinceBeepMs < 150
+        ? Math.min(150, 150 - sinceBeepMs)
+        : 0;
+
+    if (beepOverlapGuardMs > 0) {
+      this._pendingSpeakTimer = setTimeout(() => {
+        this._pendingSpeakTimer = null;
+        dispatchSpeak();
+      }, beepOverlapGuardMs);
+    } else if (this.isBrowserSynth && cancelledActive) {
       // Microtask yield after Chromium synth.cancel() without arbitrary fixed delay
       queueMicrotask(dispatchSpeak);
     } else {
@@ -600,9 +620,9 @@ export class VoiceCoach {
       if (next.priority === VOICE_PRIORITY.ENCOURAGEMENT && next.sequence < this._latestRepSequence) {
         continue;
       }
-      // Drop aged items (> 2.2s)
-      const nowMono = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
-      if (next.priority >= VOICE_PRIORITY.REP_COUNT && next.timestamp && nowMono - next.timestamp > 2200) {
+      // Drop aged items (> 2.2s) using consistent queued clock domain
+      const nowClock = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+      if (next.priority >= VOICE_PRIORITY.REP_COUNT && next.queuedAtMono && nowClock - next.queuedAtMono > 2200) {
         continue;
       }
       this.speak(next.text, true, next.language, next.isWarning, { priority: next.priority, event: next.event });
@@ -698,6 +718,7 @@ export class VoiceCoach {
       language: activeLang,
       isWarning,
       timestamp: event.timestamp || 0,
+      queuedAtMono: typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now(),
     });
     this.lastVoiceStatus = 'QUEUED';
     return true;
@@ -816,6 +837,11 @@ export class VoiceCoach {
     this.isEnabled = enabled;
     if (!enabled) {
       this._deferredUntilVoices = null;
+      this._queue = [];
+      this._activePriority = null;
+      this._activeEvent = null;
+      this._activeUtterance = null;
+      this._activeToken += 1;
       this._clearTimers();
       if (this.synth) {
         this.synth.cancel();

@@ -8,17 +8,20 @@ from app.core.config import settings
 from app.db.session import engine, Base, SessionLocal
 
 # Import models to ensure they are registered with SQLAlchemy Base
-from app.models import user, workout, progress, reminder, diet, rep_replay, wearable
+from app.models import user, workout, progress, reminder, diet, rep_replay, wearable, digital_twin
 from app.services.reminder_engine import reconcile_all_reminders_on_startup, process_due_reminders
 from app.services.food_catalog import ensure_schema_upgrades, seed_food_catalog
 from app.services.workout_catalog import seed_workout_catalog
 from app.services.hybrid_transport import ensure_wearable_transport_upgrades
 from app.services.bt_rfcomm_receiver import bt_receiver
+from app.services.ble_gatt_server import ble_gatt_receiver
+from app.services.digital_twin_service import ensure_digital_twin_schema
 
 # Create new tables first, then safely upgrade existing SQLite columns if migrating an older DB
 Base.metadata.create_all(bind=engine)
 ensure_schema_upgrades(engine)
 ensure_wearable_transport_upgrades(engine)
+ensure_digital_twin_schema(engine)
 
 _startup_db = SessionLocal()
 try:
@@ -55,9 +58,15 @@ async def lifespan(app: FastAPI):
             bt_receiver.start()
         except Exception as exc:
             print("Bluetooth RFCOMM receiver startup warning:", exc)
+    if os.getenv("BLE_GATT_ENABLED", "").strip().lower() in ("1", "true", "yes"):
+        try:
+            ble_gatt_receiver.start()
+        except Exception as exc:
+            print("BLE GATT receiver startup warning:", exc)
     try:
         yield
     finally:
+        ble_gatt_receiver.stop()
         bt_receiver.stop()
         scheduler_task.cancel()
         try:
@@ -101,6 +110,7 @@ from app.routers import (
     wearable as wearable_router,
     wearable_v1 as wearable_v1_router,
     nutrition as nutrition_router,
+    digital_twin as digital_twin_router,
 )
 
 app.include_router(auth.router, prefix=settings.API_V1_STR)
@@ -114,6 +124,7 @@ app.include_router(rep_replay_router.router, prefix=settings.API_V1_STR)
 app.include_router(wearable_router.router, prefix=settings.API_V1_STR)
 app.include_router(wearable_v1_router.router, prefix="/api/v1")
 app.include_router(nutrition_router.router, prefix=settings.API_V1_STR)
+app.include_router(digital_twin_router.router, prefix=settings.API_V1_STR)
 
 _uploads_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "uploads"))
 os.makedirs(os.path.join(_uploads_dir, "foods"), exist_ok=True)

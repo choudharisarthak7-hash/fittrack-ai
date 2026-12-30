@@ -31,6 +31,7 @@ import {
   RefreshCw,
   Battery,
   Smartphone,
+  Bluetooth,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -64,12 +65,17 @@ export const Dashboard = () => {
   const [error, setError] = useState('');
   const [switchingGoal, setSwitchingGoal] = useState(false);
   const [addingWater, setAddingWater] = useState(false);
+  const [bleStatus, setBleStatus] = useState(null);
 
   const loadSummary = useCallback(async (silent = false) => {
     try {
       if (!silent) setLoading(true);
-      const res = await axios.get('/api/progress/summary?days=7');
+      const [res, bleRes] = await Promise.all([
+        axios.get('/api/progress/summary?days=7'),
+        axios.get('/api/v1/transport/ble-gatt/status').catch(() => ({ data: null })),
+      ]);
       setSummary(res.data);
+      if (bleRes?.data) setBleStatus(bleRes.data);
       setError('');
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to load dashboard data.');
@@ -199,11 +205,12 @@ export const Dashboard = () => {
       <ErrorBanner message={error} onRetry={() => loadSummary()} />
 
       {/* Quick Action Strip (Cross-Module Integration) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         {[
           { label: 'Scan Food Photo', sub: 'AI Food Camera', path: '/food-camera', Icon: ScanLine, tint: 'text-teal-500 bg-teal-500/10' },
           { label: 'Nutrition Calc', sub: 'Macros & Vitamins', path: '/nutrition-calculator', Icon: Calculator, tint: 'text-purple-500 bg-purple-500/10' },
           { label: 'Exercise 3D', sub: 'Anatomy & Clips', path: '/exercise-3d', Icon: Box, tint: 'text-amber-500 bg-amber-500/10' },
+          { label: 'Digital Twin', sub: '3D Body & Metrics', path: '/digital-twin', Icon: Sparkles, tint: 'text-cyan-500 bg-cyan-500/10' },
           { label: 'Health & Watches', sub: 'BLE & Vitals Log', path: '/smartwatches', Icon: Watch, tint: 'text-rose-500 bg-rose-500/10' },
         ].map(({ label, sub, path, Icon, tint }) => (
           <button
@@ -257,6 +264,27 @@ export const Dashboard = () => {
               ? `Last sync: ${new Date(wearableStatus.last_sync_at).toLocaleString()} (${wearableStatus.last_sync_status || 'ok'}${wearableStatus.last_transport ? ` via ${wearableStatus.last_transport.toUpperCase()}` : ''} · ${wearableStatus.total_metrics_stored || 0} records)`
               : 'No phone sync yet'}
           </span>
+          {bleStatus && (
+            <button
+              type="button"
+              onClick={() => navigate('/smartwatches')}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                bleStatus.state === 'advertising'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-700/60'
+                  : bleStatus.state === 'radio_off' || bleStatus.state === 'error'
+                  ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-700/60'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+              }`}
+              title="Open BLE GATT receiver controls on Smartwatches"
+            >
+              <Bluetooth className="w-3 h-3" />
+              <span>
+                BLE: {bleStatus.state === 'advertising' ? 'Ready' : bleStatus.state === 'radio_off' ? 'Radio Off' : bleStatus.running ? bleStatus.state : 'Off'}
+                {bleStatus.pending_transfers > 0 ? ` · ${bleStatus.pending_transfers} pending` : ''}
+                {bleStatus.user_transfer_error_count > 0 ? ` · ${bleStatus.user_transfer_error_count} err` : ''}
+              </span>
+            </button>
+          )}
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <button

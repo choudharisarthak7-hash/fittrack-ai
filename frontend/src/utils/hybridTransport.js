@@ -10,6 +10,7 @@ export const TRANSPORT_LABELS = {
   wifi: 'Wi-Fi / LAN',
   usb: 'USB / ADB Reverse',
   bluetooth: 'Bluetooth RFCOMM',
+  ble_gatt: 'BLE GATT',
   http: 'HTTP',
 };
 

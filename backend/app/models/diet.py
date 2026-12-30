@@ -151,3 +151,15 @@ class WeightLog(Base):
     date = Column(String, nullable=False, index=True)  # YYYY-MM-DD
     weight_kg = Column(Float, nullable=False)
     logged_at = Column(DateTime, default=_utcnow_naive)
+
+
+class GroceryCheckItem(Base):
+    __tablename__ = "grocery_check_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=False)
+    week_start_date = Column(String, nullable=False, index=True)  # YYYY-MM-DD
+    ingredient_key = Column(String, nullable=False, index=True)
+    category = Column(String, nullable=False, default="Nuts, Seeds & Pantry")
+    is_purchased = Column(Boolean, nullable=False, default=True)
+    updated_at = Column(DateTime, default=_utcnow_naive, onupdate=_utcnow_naive)

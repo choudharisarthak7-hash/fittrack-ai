@@ -17,6 +17,7 @@ import {
   Calculator,
   ScanLine,
   Box,
+  Sparkles,
   X,
 } from 'lucide-react';
 
@@ -37,6 +38,7 @@ export const Sidebar = ({ desktopOpen = true, onToggleDesktop, mobileOpen = fals
       title: tc('nav_overview'),
       items: [
         { label: t('dashboard'), icon: LayoutDashboard, path: '/dashboard' },
+        { label: t('digital_twin') || 'Digital Twin', icon: Sparkles, path: '/digital-twin', badge: '3D' },
         { label: t('progress'), icon: TrendingUp, path: '/progress' },
       ],
     },

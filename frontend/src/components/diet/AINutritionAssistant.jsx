@@ -5,21 +5,37 @@ import { FoodImage } from './FoodImage';
 
 const QUICK_PROMPTS = [
   'What should I eat after my workout?',
+  'Explain nutrition values of Paneer Bhurji',
+  'How is my water and fiber intake today?',
+  'What meals are remaining today?',
   'Suggest high-protein Indian meals',
   "Replace today's breakfast",
-  'Suggest budget-friendly weight-gain food',
-  'How can I improve my daily protein intake?',
   'Suggest vegetarian alternatives',
 ];
 
-export const AINutritionAssistant = ({ onViewRecipe, onLogCustomFood }) => {
+function renderFormattedReply(text) {
+  if (!text) return null;
+  const parts = String(text).split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return (
+        <strong key={idx} className="text-white font-extrabold">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+export const AINutritionAssistant = ({ dashboard = null, onViewRecipe, onLogCustomFood }) => {
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState([
     {
       role: 'assistant',
       reply:
-        'Hi! I am your FitTrack AI Nutrition Assistant. Ask me anything about your personalized calorie targets, post-workout recovery meals, Maharashtrian & Indian swaps, or closing your daily protein gap.',
+        'Hi! I am your FitTrack AI Nutrition Assistant. Ask me about your remaining daily targets, food nutritional breakdowns, post-workout meals, hydration, or Indian meal swaps.',
       suggested_foods: [],
     },
   ]);
@@ -71,7 +87,28 @@ export const AINutritionAssistant = ({ onViewRecipe, onLogCustomFood }) => {
         </span>
       </div>
 
-      {/* Quick Prompts */}
+      {/* Quick Prompts & Live Context */}
+      {dashboard && (
+        <div className="rounded-2xl bg-slate-900/75 border border-slate-800 px-4 py-2.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
+          <span className="font-extrabold text-cyan-400 uppercase tracking-wider text-[10px]">Live Context:</span>
+          <span>
+            Remaining: <strong className="text-white">{dashboard.consumed?.remaining_calories ?? 0} kcal</strong>
+          </span>
+          <span>•</span>
+          <span>
+            Protein Left: <strong className="text-emerald-400">{Math.max(0, +((dashboard.targets?.protein_g || 0) - (dashboard.consumed?.protein_g || 0)).toFixed(1))}g</strong>
+          </span>
+          <span>•</span>
+          <span>
+            Fiber Left: <strong className="text-amber-300">{Math.max(0, +((dashboard.targets?.fiber_g || 0) - (dashboard.consumed?.fiber_g || 0)).toFixed(1))}g</strong>
+          </span>
+          <span>•</span>
+          <span>
+            Water: <strong className="text-blue-400">{dashboard.water?.water_ml ?? 0} / {dashboard.water?.water_target ?? 3000} ml</strong>
+          </span>
+        </div>
+      )}
+
       <div className="flex flex-wrap gap-2">
         {QUICK_PROMPTS.map((p) => (
           <button
@@ -96,7 +133,7 @@ export const AINutritionAssistant = ({ onViewRecipe, onLogCustomFood }) => {
                   : 'bg-slate-900/90 border border-slate-800 text-slate-200'
               }`}
             >
-              {m.reply}
+              {m.role === 'assistant' ? renderFormattedReply(m.reply) : m.reply}
             </div>
 
             {m.suggested_foods && m.suggested_foods.length > 0 && (

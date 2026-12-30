@@ -81,8 +81,8 @@ export const MealCard = ({
           </h3>
 
           <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-            <span>
-              {meal.serving_size} <strong className="text-cyan-300">({meal.portion_multiplier}x)</strong>
+            <span className="text-slate-300 font-semibold">
+              {meal.portion_details?.scaled_serving_label || `${meal.serving_size} (${meal.portion_multiplier}x)`}
             </span>
             <span>•</span>
             <span className="inline-flex items-center gap-1">
@@ -93,6 +93,11 @@ export const MealCard = ({
               <IndianRupee className="w-3 h-3 text-amber-400" />
               {meal.estimated_cost_inr}
             </span>
+            {meal.is_estimated !== false && (
+              <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[9px] text-slate-400 font-bold" title={meal.nutrition_source || 'IFCT 2017 / USDA Estimate'}>
+                Est.
+              </span>
+            )}
           </div>
 
           {/* Clean Macro Strip */}

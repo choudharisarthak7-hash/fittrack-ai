@@ -22,8 +22,8 @@ from urllib.parse import urlparse
 from sqlalchemy import inspect, text
 
 TRANSPORT_PRIORITY: tuple[str, ...] = ("wifi", "usb", "bluetooth")
-EXPLICIT_TRANSPORTS = {"wifi", "usb", "bluetooth"}
-ALLOWED_TRANSPORTS = {"wifi", "usb", "bluetooth", "http"}
+EXPLICIT_TRANSPORTS = {"wifi", "usb", "bluetooth", "ble_gatt"}
+ALLOWED_TRANSPORTS = {"wifi", "usb", "bluetooth", "ble_gatt", "http"}
 
 DEFAULT_BACKEND_PORT = int(os.getenv("BACKEND_PORT", "8000"))
 USB_LOOPBACK_BASE = f"http://127.0.0.1:{DEFAULT_BACKEND_PORT}/"
@@ -452,6 +452,7 @@ def build_transport_candidates(
     port: int = DEFAULT_BACKEND_PORT,
     preferred_wifi_base: Optional[str] = None,
     bt_status: Optional[Dict[str, Any]] = None,
+    ble_gatt_status: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """Build ordered transport descriptor list (Wi-Fi -> USB -> Bluetooth)."""
     lan_ips = detect_local_ipv4_addresses()
@@ -467,8 +468,9 @@ def build_transport_candidates(
     usb_url = f"http://127.0.0.1:{port}/"
     adb_exe = locate_adb_executable()
     bt = bt_status or {}
+    ble = ble_gatt_status or {}
 
-    return [
+    candidates = [
         {
             "method": "wifi",
             "priority": 1,
@@ -513,6 +515,26 @@ def build_transport_candidates(
             ),
         },
     ]
+    if ble_gatt_status is not None:
+        candidates.append(
+            {
+                "method": "ble_gatt",
+                "priority": 4,
+                "role": "optional",
+                "label": "Bluetooth BLE GATT (Android -> Windows)",
+                "service_uuid": ble.get("service_uuid"),
+                "characteristics": ble.get("characteristics"),
+                "protocol_version": ble.get("protocol_version", 1),
+                "available": bool(ble.get("supported", False) and ble.get("peripheral_role_supported", False)),
+                "running": bool(ble.get("running", False)),
+                "requires_apk_rebuild_for_http": True,
+                "note": (
+                    "Direct Android-to-Windows BLE GATT server (no internet/Wi-Fi required). "
+                    "Requires matching Android BLE GATT client implementing docs/BLE_GATT_SYNC_PROTOCOL.md."
+                ),
+            }
+        )
+    return candidates
 
 
 class HybridTransportState:

@@ -53,6 +53,17 @@ class WaterTargetUpdate(BaseModel):
     water_target: int = Field(..., ge=1000, le=8000)
 
 
+class GroceryToggleRequest(BaseModel):
+    week_start_date: Optional[str] = None
+    ingredient_key: str = Field(..., min_length=1, max_length=255)
+    category: str = Field("Nuts, Seeds & Pantry", max_length=100)
+    is_purchased: bool = True
+
+
+class GroceryBulkClearRequest(BaseModel):
+    week_start_date: Optional[str] = None
+
+
 class QuickMealReminderCreate(BaseModel):
     title: str
     scheduled_time: str = Field(..., pattern=r"^\d{2}:\d{2}$")

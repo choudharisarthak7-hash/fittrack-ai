@@ -166,6 +166,74 @@ export function smoothLandmarksAdaptive(rawLandmarks, filterState = { prev: null
   };
 }
 
+/**
+ * Low-latency visual landmark filter for SkeletonOverlay rendering.
+ * Suppresses micro-jitter (< 0.004) at rest while ramping alpha to 1.0 during
+ * brisk movement or sudden direction changes so the skeleton never trails behind video.
+ */
+export function smoothLandmarksForDisplay(rawLandmarks, filterState = { prev: null, missingCounts: {} }) {
+  if (!rawLandmarks || rawLandmarks.length === 0) {
+    return { landmarks: null, filterState: { prev: null, missingCounts: {} } };
+  }
+
+  const prev = filterState.prev;
+  const missingCounts = { ...(filterState.missingCounts || {}) };
+  const smoothed = new Array(rawLandmarks.length);
+
+  for (let i = 0; i < rawLandmarks.length; i++) {
+    const raw = rawLandmarks[i];
+    const vis = getLandmarkVis(raw);
+
+    if (!raw || vis < 0.35) {
+      const missed = (missingCounts[i] || 0) + 1;
+      missingCounts[i] = missed;
+      if (prev && prev[i] && missed <= 2) {
+        smoothed[i] = {
+          ...prev[i],
+          visibility: Math.max(0.35, (prev[i].visibility ?? 0.6) * 0.8),
+          carriedOver: true,
+        };
+      } else {
+        smoothed[i] = raw ? { ...raw, visibility: vis } : { x: 0, y: 0, z: 0, visibility: 0 };
+      }
+      continue;
+    }
+
+    missingCounts[i] = 0;
+
+    if (!prev || !prev[i] || getLandmarkVis(prev[i]) < 0.35) {
+      smoothed[i] = { ...raw, visibility: vis };
+      continue;
+    }
+
+    const dx = raw.x - prev[i].x;
+    const dy = raw.y - prev[i].y;
+    const speed = Math.sqrt(dx * dx + dy * dy);
+    let alpha = 1.0;
+    if (speed <= 0.004) {
+      alpha = 0.50;
+    } else if (speed < 0.020) {
+      const t = (speed - 0.004) / 0.016;
+      alpha = 0.62 + t * 0.38;
+    }
+
+    smoothed[i] =
+      alpha >= 0.995
+        ? { x: raw.x, y: raw.y, z: raw.z ?? 0, visibility: vis }
+        : {
+            x: alpha * raw.x + (1 - alpha) * prev[i].x,
+            y: alpha * raw.y + (1 - alpha) * prev[i].y,
+            z: raw.z !== undefined && prev[i].z !== undefined ? alpha * raw.z + (1 - alpha) * prev[i].z : (raw.z ?? 0),
+            visibility: vis,
+          };
+  }
+
+  return {
+    landmarks: smoothed,
+    filterState: { prev: smoothed, missingCounts },
+  };
+}
+
 export function getRequiredLandmarks(exerciseName) {
   return resolveExerciseSpec(exerciseName).requiredLandmarks;
 }
@@ -477,6 +545,11 @@ export function getCameraViewCompatibility(exerciseName, cameraView = 'auto', la
 let lastPositionWarningTime = 0;
 let lastSpokenInstruction = '';
 
+export function resetPositionReadinessState() {
+  lastPositionWarningTime = 0;
+  lastSpokenInstruction = '';
+}
+
 export function checkPositionReadiness(landmarks, exerciseName, options = {}) {
   const now = Date.now();
   const spec = resolveExerciseSpec(exerciseName);
@@ -663,9 +736,26 @@ function runRepStateMachine({
   let maxAngleInRep = state.maxAngleInRep ?? angle;
   let lastRepTime = state.lastRepTime || 0;
   let repStartTime = state.repStartTime || 0;
+  let repRawErrorMs = state.repRawErrorMs || 0;
+  let eccentricPeakAngle = state.eccentricPeakAngle ?? angle;
+  let eccentricReverseFrames = state.eccentricReverseFrames || 0;
   let peakHoldFrames = state.peakHoldFrames || 0;
+  let peakFramesTotal = state.peakFramesTotal || 0;
+  let peakFramesRawBad = state.peakFramesRawBad || 0;
   let concentricStallFrames = state.concentricStallFrames || 0;
   let concentricStallStartMs = state.concentricStallStartMs || 0;
+  let eccentricStallFrames = state.eccentricStallFrames || 0;
+  let eccentricStallStartMs = state.eccentricStallStartMs || 0;
+  let preMoveBadFrames = state.preMoveBadFrames || 0;
+  let preMoveConfirmedBad = Boolean(state.preMoveConfirmedBad);
+  let preMoveBadMs = state.preMoveBadMs || 0;
+  let preMoveBadKey = state.preMoveBadKey || '';
+  let preMoveBadJoints = Array.isArray(state.preMoveBadJoints) ? [...state.preMoveBadJoints] : [];
+  let preMovePeakDiff = state.preMovePeakDiff || 0;
+  let peakTotalMs = state.peakTotalMs || 0;
+  let peakBadHoldMs = state.peakBadHoldMs || 0;
+  let stallAnchorAngle = state.stallAnchorAngle ?? angle;
+  const frameDtMs = state.lastFrameNowMs > 0 ? Math.max(0, Math.min(250, now - state.lastFrameNowMs)) : 0;
 
   let repCompleted = false;
   let repValid = false;
@@ -674,9 +764,26 @@ function runRepStateMachine({
   let overrideWarning = null;
   let overrideErrorJoints = null;
 
-  const invalidDebounceMs = Math.min(260, minRepMs * 0.4);
+  const invalidDebounceMs = Math.min(180, minRepMs * 0.35);
   const canCountInvalid = lastRepTime <= 0 || now - lastRepTime >= invalidDebounceMs;
   const canCountValid = lastRepTime <= 0 || now - lastRepTime >= minRepMs;
+
+  const isTrackableFaultKey = (k) =>
+    Boolean(k) &&
+    k !== 'correct_form' &&
+    k !== 'warn_hold_start' &&
+    k !== 'warn_adjust_camera' &&
+    k !== 'warn_front_view_required_side' &&
+    k !== 'please_stand_in_frame';
+
+  const resetPreMoveCounters = () => {
+    preMoveBadFrames = 0;
+    preMoveConfirmedBad = false;
+    preMoveBadMs = 0;
+    preMoveBadKey = '';
+    preMoveBadJoints = [];
+    preMovePeakDiff = 0;
+  };
 
   const isAtStart = direction === 'decreasing' ? angle >= startThreshold : angle <= startThreshold;
   const nearStartBand =
@@ -689,8 +796,12 @@ function runRepStateMachine({
     direction === 'decreasing' ? angle > bottomThreshold + 8 : angle < bottomThreshold - 8;
   const hasCompletedReturn = direction === 'decreasing' ? angle >= returnThreshold : angle <= returnThreshold;
 
-  const romSpan = Math.max(18, Math.abs(startThreshold - bottomThreshold));
-  const minIncompleteExcursion = Math.max(14, romSpan * 0.34);
+  const rawRomSpan = Math.max(2, Math.abs(startThreshold - bottomThreshold));
+  const romSpan = Math.max(18, rawRomSpan);
+  const minIncompleteExcursion =
+    rawRomSpan >= 28
+      ? Math.max(14, rawRomSpan * 0.24)
+      : Math.max(2, Math.min(12, rawRomSpan * 0.38));
 
   const recordFormIssue = () => {
     totalMoveFrames += 1;
@@ -699,6 +810,7 @@ function runRepStateMachine({
 
     if (rawBad) {
       rawErrorFramesInRep += 1;
+      repRawErrorMs += frameDtMs;
       repErrorCounts[formCheck.rawWarningKey] = (repErrorCounts[formCheck.rawWarningKey] || 0) + 1;
       if (!repErrors.includes(formCheck.rawWarningKey)) {
         repErrors.push(formCheck.rawWarningKey);
@@ -737,12 +849,23 @@ function runRepStateMachine({
   };
 
   const hasSustainedRepError = () => {
+    const peakMostlyBad = peakFramesTotal > 0 && peakFramesRawBad === peakFramesTotal;
     if (totalMoveFrames <= 9) {
-      return (hadFormErrorInRep && errorFramesInRep >= 1) || rawErrorFramesInRep >= 2;
+      return (
+        (hadFormErrorInRep && errorFramesInRep >= 1) ||
+        rawErrorFramesInRep >= 2 ||
+        (rawErrorFramesInRep >= 1 && (repRawErrorMs >= 140 || peakMostlyBad))
+      );
     }
     const rawRatio = rawErrorFramesInRep / Math.max(1, totalMoveFrames);
     const confRatio = errorFramesInRep / Math.max(1, totalMoveFrames);
-    return errorFramesInRep >= 2 || rawErrorFramesInRep >= 3 || rawRatio >= 0.22 || confRatio >= 0.16;
+    return (
+      errorFramesInRep >= 2 ||
+      rawErrorFramesInRep >= 3 ||
+      (hadFormErrorInRep && errorFramesInRep >= 1 && repRawErrorMs >= 150) ||
+      rawRatio >= 0.20 ||
+      confRatio >= 0.14
+    );
   };
 
   const resetCycleCounters = () => {
@@ -750,16 +873,69 @@ function runRepStateMachine({
     hadFormErrorInRep = false;
     errorFramesInRep = 0;
     rawErrorFramesInRep = 0;
+    repRawErrorMs = 0;
     totalMoveFrames = 0;
     reverseToBottomFrames = 0;
+    eccentricPeakAngle = angle;
+    eccentricReverseFrames = 0;
     repErrors = [];
     repErrorCounts = {};
     repErrorJoints = [];
     minAngleInRep = angle;
     maxAngleInRep = angle;
     peakHoldFrames = 0;
+    peakFramesTotal = 0;
+    peakFramesRawBad = 0;
+    peakTotalMs = 0;
+    peakBadHoldMs = 0;
     concentricStallFrames = 0;
     concentricStallStartMs = 0;
+    eccentricStallFrames = 0;
+    eccentricStallStartMs = 0;
+    stallAnchorAngle = angle;
+  };
+
+  const updatePreMoveViolation = () => {
+    const confirmedKey = !formCheck.isCorrect ? formCheck.warningKey : '';
+    const rawKey = formCheck.rawIsCorrect === false ? formCheck.rawWarningKey : '';
+    const candidateKey = isTrackableFaultKey(confirmedKey)
+      ? confirmedKey
+      : isTrackableFaultKey(rawKey)
+      ? rawKey
+      : '';
+    if (!candidateKey) return false;
+
+    preMoveBadFrames += 1;
+    preMoveBadMs += frameDtMs;
+    if (!formCheck.isCorrect) {
+      preMoveConfirmedBad = true;
+    }
+    if (!preMoveBadKey || (!formCheck.isCorrect && confirmedKey)) {
+      preMoveBadKey = candidateKey;
+      preMoveBadJoints = (!formCheck.isCorrect ? formCheck.errorJoints : formCheck.rawErrorJoints) || [];
+    }
+    const diffFromStart =
+      direction === 'decreasing'
+        ? Math.max(0, startThreshold - angle)
+        : Math.max(0, angle - startThreshold);
+    preMovePeakDiff = Math.max(preMovePeakDiff, diffFromStart);
+    return true;
+  };
+
+  const currentDiffFromStart =
+    direction === 'decreasing'
+      ? Math.max(0, startThreshold - angle)
+      : Math.max(0, angle - startThreshold);
+  const isSustainedPreMoveFault = () => {
+    if (!preMoveConfirmedBad || !canCountInvalid) return false;
+    if (preMoveBadFrames >= 5 && preMoveBadMs >= 950) return true;
+    // Detect faster repeated bad-form kipping oscillation that returns toward start without cleanly pausing upright
+    return (
+      preMovePeakDiff >= 7 &&
+      currentDiffFromStart <= preMovePeakDiff * 0.45 &&
+      preMoveBadFrames >= 3 &&
+      preMoveBadMs >= 360
+    );
   };
 
   if (stage === 'WAITING') {
@@ -769,37 +945,120 @@ function runRepStateMachine({
       armed = true;
       waitingFrames = 0;
       resetCycleCounters();
+      if (isAtStart && formCheck.isCorrect && preMoveBadKey && (preMoveConfirmedBad || (preMoveBadFrames >= 2 && preMoveBadMs >= 140)) && canCountInvalid) {
+        repCompleted = true;
+        repValid = false;
+        repOutcome = 'INCORRECT';
+        lastRepTime = now;
+        phaseOut = 'INVALID_REP';
+        overrideWarning = preMoveBadKey;
+        overrideErrorJoints = preMoveBadJoints;
+        resetPreMoveCounters();
+      }
     } else {
       waitingFrames += 1;
       phaseOut = 'WAITING';
-      if (waitingFrames >= 2 && formCheck.isCorrect) {
+      updatePreMoveViolation();
+      if (isSustainedPreMoveFault()) {
+        repCompleted = true;
+        repValid = false;
+        repOutcome = 'INCORRECT';
+        lastRepTime = now;
+        phaseOut = 'INVALID_REP';
+        overrideWarning = preMoveBadKey;
+        overrideErrorJoints = preMoveBadJoints;
+        resetPreMoveCounters();
+      } else if (waitingFrames >= 2 && formCheck.isCorrect) {
         overrideWarning = 'warn_hold_start';
       }
     }
   } else if (stage === 'START_POSITION') {
     waitingFrames = 0;
+    const activePreFault = updatePreMoveViolation();
     if (isAtStart) {
       armed = true;
       resetCycleCounters();
+      if (
+        formCheck.isCorrect &&
+        preMoveBadKey &&
+        (preMoveConfirmedBad || (preMoveBadFrames >= 2 && preMoveBadMs >= 140)) &&
+        canCountInvalid
+      ) {
+        // User performed an invalid/wrong-form movement or posture (e.g. stiff-leg bow / elbow swing) and returned cleanly
+        repCompleted = true;
+        repValid = false;
+        repOutcome = 'INCORRECT';
+        lastRepTime = now;
+        phaseOut = 'INVALID_REP';
+        overrideWarning = preMoveBadKey;
+        overrideErrorJoints = preMoveBadJoints;
+        resetPreMoveCounters();
+      } else if (activePreFault && isSustainedPreMoveFault()) {
+        // Continuous wrong-form attempt in start position without crossing enterMove or recovering
+        repCompleted = true;
+        repValid = false;
+        repOutcome = 'INCORRECT';
+        lastRepTime = now;
+        phaseOut = 'INVALID_REP';
+        overrideWarning = preMoveBadKey;
+        overrideErrorJoints = preMoveBadJoints;
+        resetPreMoveCounters();
+      } else if (formCheck.isCorrect && !activePreFault) {
+        resetPreMoveCounters();
+      }
     } else if (armed && hasEnteredMove) {
+      const carryConfirmed = preMoveConfirmedBad;
+      const carryFrames = preMoveBadFrames;
+      const carryMs = preMoveBadMs;
+      const carryKey = preMoveBadKey;
+      const carryJoints = preMoveBadJoints;
+      resetPreMoveCounters();
+
       stage = 'ECCENTRIC_PHASE';
       phaseOut = 'ECCENTRIC_PHASE';
       repStartTime = now;
       resetCycleCounters();
       recordFormIssue();
+      if (carryConfirmed && carryKey) {
+        hadFormErrorInRep = true;
+        errorFramesInRep = Math.max(errorFramesInRep, 1);
+        rawErrorFramesInRep = Math.max(rawErrorFramesInRep, carryFrames);
+        repRawErrorMs += carryMs;
+        repErrorCounts[carryKey] = (repErrorCounts[carryKey] || 0) + carryFrames;
+        if (!repErrors.includes(carryKey)) repErrors.push(carryKey);
+        carryJoints.forEach((j) => {
+          if (!repErrorJoints.includes(j)) repErrorJoints.push(j);
+        });
+      }
       if (hasReachedBottom) {
         stage = 'PEAK_ROM';
         phaseOut = 'PEAK_ROM';
         reachedBottom = true;
         peakHoldFrames = 1;
+        peakFramesTotal = 1;
+        peakFramesRawBad = (!formCheck.isCorrect || formCheck.rawIsCorrect === false) ? 1 : 0;
       }
     } else if (!armed) {
       stage = 'WAITING';
       phaseOut = 'WAITING';
+    } else if (isSustainedPreMoveFault()) {
+      // Partial off-start movement between startThreshold and enterMoveThreshold with sustained wrong form
+      repCompleted = true;
+      repValid = false;
+      repOutcome = 'INCORRECT';
+      lastRepTime = now;
+      phaseOut = 'INVALID_REP';
+      overrideWarning = preMoveBadKey;
+      overrideErrorJoints = preMoveBadJoints;
+      resetPreMoveCounters();
     }
   } else if (stage === 'ECCENTRIC_PHASE') {
     minAngleInRep = Math.min(minAngleInRep, angle);
     maxAngleInRep = Math.max(maxAngleInRep, angle);
+    eccentricPeakAngle =
+      direction === 'decreasing'
+        ? Math.min(eccentricPeakAngle, angle)
+        : Math.max(eccentricPeakAngle, angle);
     recordFormIssue();
 
     if (hasReachedBottom) {
@@ -807,6 +1066,11 @@ function runRepStateMachine({
       phaseOut = 'PEAK_ROM';
       reachedBottom = true;
       peakHoldFrames = 1;
+      peakFramesTotal = 1;
+      peakFramesRawBad = (!formCheck.isCorrect || formCheck.rawIsCorrect === false) ? 1 : 0;
+      peakTotalMs = frameDtMs;
+      peakBadHoldMs = (!formCheck.isCorrect || formCheck.rawIsCorrect === false) ? frameDtMs : 0;
+      eccentricReverseFrames = 0;
     } else if (hasCompletedReturn) {
       const elapsedFromStart = now - repStartTime;
       const excursion =
@@ -815,7 +1079,7 @@ function runRepStateMachine({
           : maxAngleInRep - startThreshold;
 
       const shallowFault = hasSustainedRepError() && Boolean(getPrimaryRepError());
-      if (canCountInvalid && (shallowFault || (elapsedFromStart >= 120 && excursion >= minIncompleteExcursion))) {
+      if (canCountInvalid && (shallowFault || (elapsedFromStart >= 60 && excursion >= minIncompleteExcursion))) {
         repCompleted = true;
         repValid = false;
         repOutcome = shallowFault ? 'INCORRECT' : 'INCOMPLETE';
@@ -831,19 +1095,78 @@ function runRepStateMachine({
       stage = 'START_POSITION';
       armed = true;
       resetCycleCounters();
+    } else {
+      const elapsedFromStart = now - repStartTime;
+      const excursion =
+        direction === 'decreasing'
+          ? startThreshold - minAngleInRep
+          : maxAngleInRep - startThreshold;
+      const reverseMargin =
+        direction === 'decreasing'
+          ? angle - eccentricPeakAngle
+          : eccentricPeakAngle - angle;
+      const minReverse = Math.max(14, romSpan * 0.28);
+
+      if (excursion >= minIncompleteExcursion && reverseMargin >= minReverse) {
+        eccentricReverseFrames += 1;
+      } else if (reverseMargin < minReverse * 0.6) {
+        eccentricReverseFrames = 0;
+      }
+
+      if (eccentricReverseFrames >= 2 && elapsedFromStart >= 140 && canCountInvalid) {
+        const shallowFault = hasSustainedRepError() && Boolean(getPrimaryRepError());
+        repCompleted = true;
+        repValid = false;
+        repOutcome = shallowFault ? 'INCORRECT' : 'INCOMPLETE';
+        lastRepTime = now;
+        phaseOut = repOutcome === 'INCORRECT' ? 'INVALID_REP' : 'CONCENTRIC_PHASE';
+        overrideWarning = shallowFault ? getPrimaryRepError() : (formCheck.partialDownKey || 'warn_full_rom');
+        overrideErrorJoints = shallowFault ? repErrorJoints : [];
+        stage = 'WAITING';
+        armed = false;
+        resetCycleCounters();
+      } else if (excursion >= minIncompleteExcursion && Math.abs(angle - stallAnchorAngle) <= 7) {
+        eccentricStallFrames += 1;
+        if (!eccentricStallStartMs) eccentricStallStartMs = now;
+        if (eccentricStallFrames >= 8 && now - eccentricStallStartMs >= 1100 && canCountInvalid) {
+          const shallowFault = hasSustainedRepError() && Boolean(getPrimaryRepError());
+          repCompleted = true;
+          repValid = false;
+          repOutcome = shallowFault ? 'INCORRECT' : 'INCOMPLETE';
+          lastRepTime = now;
+          phaseOut = repOutcome === 'INCORRECT' ? 'INVALID_REP' : 'CONCENTRIC_PHASE';
+          overrideWarning = shallowFault ? getPrimaryRepError() : (formCheck.partialDownKey || 'warn_full_rom');
+          overrideErrorJoints = shallowFault ? repErrorJoints : [];
+          stage = 'WAITING';
+          armed = false;
+          resetCycleCounters();
+        }
+      } else {
+        eccentricStallFrames = 0;
+        eccentricStallStartMs = 0;
+        stallAnchorAngle = angle;
+      }
     }
   } else if (stage === 'PEAK_ROM') {
     minAngleInRep = Math.min(minAngleInRep, angle);
     maxAngleInRep = Math.max(maxAngleInRep, angle);
     reachedBottom = true;
     peakHoldFrames += 1;
+    peakFramesTotal += 1;
+    if (!formCheck.isCorrect || formCheck.rawIsCorrect === false) {
+      peakFramesRawBad += 1;
+    }
+    peakTotalMs += frameDtMs;
+    if (!formCheck.isCorrect || formCheck.rawIsCorrect === false) {
+      peakBadHoldMs += frameDtMs;
+    }
     reverseToBottomFrames = 0;
     recordFormIssue();
 
     if (hasCompletedReturn) {
       const elapsedFromStart = now - repStartTime;
-      // Reject uncontrollably fast ballistic bounce reps at high FPS while preserving normal 5-frame tests
-      const tooFast = totalMoveFrames >= 6 && elapsedFromStart < Math.min(340, minRepMs * 0.85);
+      // Reject uncontrollably fast ballistic bounce reps even on 10-12 FPS cameras
+      const tooFast = totalMoveFrames >= 3 && elapsedFromStart > 0 && elapsedFromStart < Math.min(280, minRepMs * 0.65);
       const hasFault = hasSustainedRepError();
       if (reachedBottom && canCountInvalid && (hasFault || tooFast || canCountValid)) {
         const repFailed = hasFault || tooFast || !canCountValid;
@@ -866,6 +1189,30 @@ function runRepStateMachine({
       phaseOut = 'CONCENTRIC_PHASE';
       concentricStallFrames = 0;
       concentricStallStartMs = 0;
+      stallAnchorAngle = angle;
+    } else if (hasSustainedRepError() && (peakBadHoldMs >= 1100 || peakTotalMs >= 1700) && canCountInvalid) {
+      const primaryErr = getPrimaryRepError();
+      repCompleted = true;
+      repValid = false;
+      repOutcome = 'INCORRECT';
+      lastRepTime = now;
+      phaseOut = 'INVALID_REP';
+      overrideWarning = primaryErr || formCheck.warningKey;
+      overrideErrorJoints = repErrorJoints.length ? repErrorJoints : formCheck.errorJoints;
+      stage = 'WAITING';
+      armed = false;
+      resetCycleCounters();
+    } else if (peakTotalMs >= 4000 && canCountInvalid) {
+      repCompleted = true;
+      repValid = false;
+      repOutcome = 'INCOMPLETE';
+      lastRepTime = now;
+      phaseOut = 'CONCENTRIC_PHASE';
+      overrideWarning = formCheck.partialUpKey || 'warn_complete_movement';
+      overrideErrorJoints = [];
+      stage = 'WAITING';
+      armed = false;
+      resetCycleCounters();
     }
   } else if (stage === 'CONCENTRIC_PHASE') {
     minAngleInRep = Math.min(minAngleInRep, angle);
@@ -881,13 +1228,17 @@ function runRepStateMachine({
       reverseToBottomFrames += 1;
       concentricStallFrames = 0;
       concentricStallStartMs = 0;
+      stallAnchorAngle = angle;
       const elapsedFromStart = now - repStartTime;
-      if (returnProgress >= 0.4 && reverseToBottomFrames >= 2 && elapsedFromStart > 350 && canCountInvalid) {
+      if (returnProgress >= 0.25 && reverseToBottomFrames >= 2 && elapsedFromStart > 300 && canCountInvalid) {
+        const hasFault = hasSustainedRepError();
+        const primaryErr = getPrimaryRepError();
         repCompleted = true;
         repValid = false;
         repOutcome = 'INCORRECT';
         lastRepTime = now;
-        overrideWarning = formCheck.partialUpKey || 'warn_complete_movement';
+        overrideWarning = hasFault && primaryErr ? primaryErr : (formCheck.partialUpKey || 'warn_complete_movement');
+        overrideErrorJoints = hasFault && repErrorJoints.length ? repErrorJoints : [];
         phaseOut = 'INVALID_REP';
         stage = 'PEAK_ROM';
         repStartTime = now;
@@ -900,7 +1251,7 @@ function runRepStateMachine({
       }
     } else if (hasCompletedReturn) {
       const elapsedFromStart = now - repStartTime;
-      const tooFast = totalMoveFrames >= 6 && elapsedFromStart < Math.min(340, minRepMs * 0.85);
+      const tooFast = totalMoveFrames >= 3 && elapsedFromStart > 0 && elapsedFromStart < Math.min(280, minRepMs * 0.65);
       const hasFault = hasSustainedRepError();
       if (reachedBottom && canCountInvalid && (hasFault || tooFast || canCountValid)) {
         const repFailed = hasFault || tooFast || !canCountValid;
@@ -920,11 +1271,10 @@ function runRepStateMachine({
       resetCycleCounters();
     } else {
       reverseToBottomFrames = 0;
-      const deltaAngle = Math.abs(angle - (state.lastAngle ?? angle));
-      if (returnProgress >= 0.55 && deltaAngle <= 4) {
+      if (returnProgress >= 0.25 && Math.abs(angle - stallAnchorAngle) <= 7) {
         concentricStallFrames += 1;
         if (!concentricStallStartMs) concentricStallStartMs = now;
-        if (concentricStallFrames >= 8 && now - concentricStallStartMs >= 850 && canCountInvalid) {
+        if (concentricStallFrames >= 7 && now - concentricStallStartMs >= 850 && canCountInvalid) {
           const hasFault = hasSustainedRepError();
           const primaryErr = getPrimaryRepError();
           repCompleted = true;
@@ -941,6 +1291,7 @@ function runRepStateMachine({
       } else {
         concentricStallFrames = 0;
         concentricStallStartMs = 0;
+        stallAnchorAngle = angle;
       }
     }
   }
@@ -974,9 +1325,26 @@ function runRepStateMachine({
       maxAngleInRep,
       lastRepTime,
       repStartTime,
+      lastFrameNowMs: now,
+      repRawErrorMs,
+      eccentricPeakAngle,
+      eccentricReverseFrames,
       peakHoldFrames,
+      peakFramesTotal,
+      peakFramesRawBad,
       concentricStallFrames,
       concentricStallStartMs,
+      eccentricStallFrames,
+      eccentricStallStartMs,
+      preMoveBadFrames,
+      preMoveConfirmedBad,
+      preMoveBadMs,
+      preMoveBadKey,
+      preMoveBadJoints,
+      preMovePeakDiff,
+      peakTotalMs,
+      peakBadHoldMs,
+      stallAnchorAngle,
       lastAngle: angle,
     },
   };
@@ -1314,7 +1682,7 @@ function analyzePushup(lm, state, th) {
     const leftElb = calculateAngle(lm[LM.LEFT_SHOULDER], lm[LM.LEFT_ELBOW], lm[LM.LEFT_WRIST]);
     const rightElb = calculateAngle(lm[LM.RIGHT_SHOULDER], lm[LM.RIGHT_ELBOW], lm[LM.RIGHT_WRIST]);
     const elbowSpanX = Math.abs(lm[LM.LEFT_ELBOW].x - lm[LM.RIGHT_ELBOW].x);
-    if (Math.abs(leftElb - rightElb) > (th.maxElbowAsym || 25) || (elbowAngle < 145 && elbowSpanX / Math.max(0.08, shoulderSpanX) > 1.72)) {
+    if (Math.abs(leftElb - rightElb) > (th.maxElbowAsym || 25) || (elbowAngle < 138 && elbowSpanX / Math.max(0.08, shoulderSpanX) > 1.58)) {
       if (rawCorrect) {
         rawWarning = 'warn_pushup_elbow_align';
         rawErrorJoints = [LM.LEFT_ELBOW, LM.RIGHT_ELBOW, LM.LEFT_SHOULDER, LM.RIGHT_SHOULDER];
@@ -1383,17 +1751,19 @@ function analyzeSquat(lm, state, th) {
   const torsoCompressionRatio = torsoVertHeight / Math.max(0.10, baselineTorsoVertHeight);
 
   // Only allow 2D front-view knee-angle foreshortening compensation when knees visibly bend/drop
-  // and the user is not just bowing forward with straight legs.
+  // (either knee angle deflects < 164 or hips genuinely drop >= 26% toward knee height without waist bowing).
   let kneeAngle = rawKneeAngle;
-  if (isFrontProfile && rawKneeAngle < 164) {
+  const isFrontKneeFlexion = rawKneeAngle < 164 || (hipAboveKneeRatio < 0.74 && torsoCompressionRatio >= 0.70);
+  if (isFrontProfile && isFrontKneeFlexion) {
     const hipDropEquivalentAngle = Math.max(84, Math.min(175, Math.round(86 + Math.max(0, hipAboveKneeRatio) * 108)));
+    const maxCompensation = hipAboveKneeRatio <= 0.35 ? 48 : 44;
     if (bothKneesOk) {
       const lKnee = calculateAngle(lm[LM.LEFT_HIP], lm[LM.LEFT_KNEE], lm[LM.LEFT_ANKLE]);
       const rKnee = calculateAngle(lm[LM.RIGHT_HIP], lm[LM.RIGHT_KNEE], lm[LM.RIGHT_ANKLE]);
       const minBothKnee = Math.min(lKnee, rKnee);
-      kneeAngle = Math.min(minBothKnee, Math.max(minBothKnee - 24, hipDropEquivalentAngle));
+      kneeAngle = Math.min(minBothKnee, Math.max(minBothKnee - maxCompensation, hipDropEquivalentAngle));
     } else {
-      kneeAngle = Math.min(rawKneeAngle, Math.max(rawKneeAngle - 24, hipDropEquivalentAngle));
+      kneeAngle = Math.min(rawKneeAngle, Math.max(rawKneeAngle - maxCompensation, hipDropEquivalentAngle));
     }
   }
 
@@ -1426,25 +1796,25 @@ function analyzeSquat(lm, state, th) {
   if (
     hipAngle < (th.minHipAngle || 56) ||
     trunkLean > (th.maxTrunkLean || 38) ||
-    (isFrontProfile && torsoCompressionRatio < 0.62 && rawKneeAngle > 115)
+    (isFrontProfile && torsoCompressionRatio < 0.68 && rawKneeAngle > 118)
   ) {
     setFault('warn_squat_back', 24, [LM.LEFT_SHOULDER, LM.RIGHT_SHOULDER, LM.LEFT_HIP, LM.RIGHT_HIP]);
   }
   // 4. Knees collapsing inward (valgus) & uneven knee/hip/shoulder alignment in front view
-  if (kneeAngle < 145 && bothKneesOk && bothAnklesOk) {
+  if ((kneeAngle < 148 || (isFrontProfile && hipAboveKneeRatio < 0.80)) && bothKneesOk && (bothAnklesOk || bothHipsOk)) {
     const kneeWidth = Math.abs(lm[LM.LEFT_KNEE].x - lm[LM.RIGHT_KNEE].x);
-    const ankleWidth = Math.abs(lm[LM.LEFT_ANKLE].x - lm[LM.RIGHT_ANKLE].x);
+    const ankleWidth = bothAnklesOk ? Math.abs(lm[LM.LEFT_ANKLE].x - lm[LM.RIGHT_ANKLE].x) : 0;
     const hipWidth = bothHipsOk ? Math.abs(lm[LM.LEFT_HIP].x - lm[LM.RIGHT_HIP].x) : 0;
-    const lKneeAng = calculateAngle(lm[LM.LEFT_HIP], lm[LM.LEFT_KNEE], lm[LM.LEFT_ANKLE]);
-    const rKneeAng = calculateAngle(lm[LM.RIGHT_HIP], lm[LM.RIGHT_KNEE], lm[LM.RIGHT_ANKLE]);
+    const lKneeAng = bothAnklesOk ? calculateAngle(lm[LM.LEFT_HIP], lm[LM.LEFT_KNEE], lm[LM.LEFT_ANKLE]) : kneeAngle;
+    const rKneeAng = bothAnklesOk ? calculateAngle(lm[LM.RIGHT_HIP], lm[LM.RIGHT_KNEE], lm[LM.RIGHT_ANKLE]) : kneeAngle;
 
     if (
-      (ankleWidth > 0.08 && kneeWidth < ankleWidth * (th.valgusAnkleRatio || 0.78)) ||
-      (hipWidth > 0.08 && kneeWidth < hipWidth * (th.valgusHipRatio || 0.80))
+      (bothAnklesOk && ankleWidth > 0.08 && kneeWidth < ankleWidth * (th.valgusAnkleRatio || 0.82)) ||
+      (hipWidth > 0.08 && kneeWidth < hipWidth * (th.valgusHipRatio || 0.83))
     ) {
       setFault('warn_squat_valgus', 24, [LM.LEFT_KNEE, LM.RIGHT_KNEE]);
     } else if (
-      (bothHipsOk && (Math.abs(lm[LM.LEFT_HIP].y - lm[LM.RIGHT_HIP].y) > torsoLen * 0.18 || Math.abs(lKneeAng - rKneeAng) > 26)) ||
+      (bothHipsOk && (Math.abs(lm[LM.LEFT_HIP].y - lm[LM.RIGHT_HIP].y) > torsoLen * 0.18 || (bothAnklesOk && Math.abs(lKneeAng - rKneeAng) > 26))) ||
       (bothShouldersOk && Math.abs(lm[LM.LEFT_SHOULDER].y - lm[LM.RIGHT_SHOULDER].y) > torsoLen * 0.16)
     ) {
       setFault('warn_squat_uneven', 18, [LM.LEFT_HIP, LM.RIGHT_HIP, LM.LEFT_KNEE, LM.RIGHT_KNEE]);
@@ -1510,10 +1880,16 @@ function analyzeCurlBase(lm, state, th, spec) {
   const leftAngleRaw = leftOk ? calculateAngle(lm[LM.LEFT_SHOULDER], lm[LM.LEFT_ELBOW], lm[LM.LEFT_WRIST]) : null;
   const rightAngleRaw = rightOk ? calculateAngle(lm[LM.RIGHT_SHOULDER], lm[LM.RIGHT_ELBOW], lm[LM.RIGHT_WRIST]) : null;
 
-  // Choose the actively curling arm if both are visible, while keeping best arm fallback
+  // Lock active side through an ongoing rep so minor bilateral asymmetries do not switch arms mid-curl
+  const stageNow = state.stage || 'START_POSITION';
+  const inActiveCurl = stageNow === 'ECCENTRIC_PHASE' || stageNow === 'PEAK_ROM' || stageNow === 'CONCENTRIC_PHASE';
   let activeArm = arm;
+  let chosenSide = inActiveCurl && state.lockedArmSide ? state.lockedArmSide : null;
   if (leftOk && rightOk && leftAngleRaw !== null && rightAngleRaw !== null) {
-    if (rightAngleRaw < leftAngleRaw - 8) {
+    if (!chosenSide) {
+      chosenSide = rightAngleRaw < leftAngleRaw - 8 ? 'right' : 'left';
+    }
+    if (chosenSide === 'right') {
       activeArm = {
         shoulder: lm[LM.RIGHT_SHOULDER],
         elbow: lm[LM.RIGHT_ELBOW],
@@ -1538,20 +1914,33 @@ function analyzeCurlBase(lm, state, th, spec) {
         side: 'left',
       };
     }
+  } else if (leftOk) {
+    chosenSide = 'left';
+  } else if (rightOk) {
+    chosenSide = 'right';
   }
 
   const rawElbowAngle = calculateAngle(activeArm.shoulder, activeArm.elbow, activeArm.wrist);
   const hasHip = isLandmarkReliable(activeArm.hip, 0.45);
   const torsoLen = hasHip ? Math.max(0.12, calculateDistance(activeArm.shoulder, activeArm.hip)) : 0.25;
   const upperArmLen2D = calculateDistance(activeArm.shoulder, activeArm.elbow);
+  const forearmLen2D = calculateDistance(activeArm.elbow, activeArm.wrist);
   const elbowDropNorm = (activeArm.elbow.y - activeArm.shoulder.y) / torsoLen;
+  const wristAboveElbowNorm = (activeArm.elbow.y - activeArm.wrist.y) / torsoLen;
 
-  // Front-view curled-high compensation ONLY when upper arm stays reasonably pinned below shoulder
+  // Front-view curled-high compensation ONLY when upper arm stays pinned and wrist actually rises toward shoulder;
+  // conversely clamp horizontal camera-facing 90° foreshortened forearms so half-curls never register as full <70° ROM.
+  const isForeshortenedHalfCurl =
+    forearmLen2D < Math.max(upperArmLen2D, torsoLen * 0.42) * 0.48 &&
+    wristAboveElbowNorm < 0.14;
   const isFrontCurledHigh =
+    !isForeshortenedHalfCurl &&
     activeArm.wrist.y < activeArm.elbow.y - 0.15 * torsoLen &&
     rawElbowAngle <= 78 &&
     elbowDropNorm >= 0.28;
-  const elbowAngle = isFrontCurledHigh ? Math.min(rawElbowAngle, 58) : rawElbowAngle;
+  const elbowAngle = isForeshortenedHalfCurl
+    ? Math.max(rawElbowAngle, 88)
+    : (isFrontCurledHigh ? Math.min(rawElbowAngle, 58) : rawElbowAngle);
 
   const upperArmSwing = hasHip ? calculateAngle(activeArm.hip, activeArm.shoulder, activeArm.elbow) : 0;
   const trunkLean = hasHip ? calculateVerticalAngle(activeArm.shoulder, activeArm.hip) : 0;
@@ -1609,7 +1998,7 @@ function analyzeCurlBase(lm, state, th, spec) {
     rightOk &&
     leftAngleRaw < 130 &&
     rightAngleRaw < 130 &&
-    Math.abs(leftAngleRaw - rightAngleRaw) > 28
+    Math.abs(leftAngleRaw - rightAngleRaw) > 24
   ) {
     // Only flag asymmetry when BOTH arms are curling unevenly (single-arm curling keeps opposite arm > 140°)
     rawWarning = 'warn_shoulder_symmetry';
@@ -1655,8 +2044,13 @@ function analyzeCurlBase(lm, state, th, spec) {
       anyErrorStreak: temporal.anyErrorStreak,
       baselineTrunkLean,
       baselineElbowDropNorm,
+      lockedArmSide: activeArm.side,
     },
   });
+
+  if (sm.newState.stage === 'START_POSITION' || sm.newState.stage === 'WAITING') {
+    sm.newState.lockedArmSide = null;
+  }
 
   return buildResult(sm, temporal, elbowAngle, 180 - trunkLean, rawScore, statusLevel, { main: elbowAngle, elbow: elbowAngle, hip: 180 - trunkLean });
 }
@@ -1671,12 +2065,24 @@ function analyzeTricepDip(lm, state, th) {
     return unreadyResult(state, 'warn_adjust_camera');
   }
 
+  const shoulderMidDip =
+    isLandmarkReliable(lm[LM.LEFT_SHOULDER], 0.5) && isLandmarkReliable(lm[LM.RIGHT_SHOULDER], 0.5)
+      ? calculateMidpoint(lm[LM.LEFT_SHOULDER], lm[LM.RIGHT_SHOULDER])
+      : arm.shoulder;
+  const torsoLenDip = isLandmarkReliable(arm.hip, 0.45) ? Math.max(0.12, calculateDistance(shoulderMidDip, arm.hip)) : 0.25;
+  const noseOkDip = isLandmarkReliable(lm[LM.NOSE], 0.5);
+  const neckGapDip = noseOkDip ? (shoulderMidDip.y - lm[LM.NOSE].y) / torsoLenDip : null;
+  let baselineNeckGapDip = state.baselineNeckGapDip ?? neckGapDip;
+  if (neckGapDip !== null && (state.stage || 'START_POSITION') === 'START_POSITION' && elbowAngle >= (th.start || 145)) {
+    baselineNeckGapDip = baselineNeckGapDip !== null ? 0.7 * baselineNeckGapDip + 0.3 * neckGapDip : neckGapDip;
+  }
+
   let rawScore = 96;
   let rawWarning = '';
   let rawCorrect = true;
   let rawErrorJoints = [];
 
-  if (trunkLean > 28) {
+  if (trunkLean > 26) {
     rawWarning = 'warn_torso_upright';
     rawScore -= 20;
     rawCorrect = false;
@@ -1687,14 +2093,21 @@ function analyzeTricepDip(lm, state, th) {
     isLandmarkReliable(lm[LM.LEFT_WRIST], 0.65) &&
     isLandmarkReliable(lm[LM.RIGHT_WRIST], 0.65)
   ) {
-    const leftElb = calculateAngle(lm[LM.LEFT_SHOULDER], lm[LM.LEFT_ELBOW], lm[LM.LEFT_WRIST]);
-    const rightElb = calculateAngle(lm[LM.RIGHT_SHOULDER], lm[LM.RIGHT_ELBOW], lm[LM.RIGHT_WRIST]);
-    if (Math.abs(leftElb - rightElb) > 32) {
+    const leftDipElb = calculateAngle(lm[LM.LEFT_SHOULDER], lm[LM.LEFT_ELBOW], lm[LM.LEFT_WRIST]);
+    const rightDipElb = calculateAngle(lm[LM.RIGHT_SHOULDER], lm[LM.RIGHT_ELBOW], lm[LM.RIGHT_WRIST]);
+    const shoulderSpanDipX = Math.abs(lm[LM.LEFT_SHOULDER].x - lm[LM.RIGHT_SHOULDER].x);
+    if (shoulderSpanDipX > 0.08 && Math.max(leftDipElb, rightDipElb) < 162 && Math.abs(leftDipElb - rightDipElb) > 32) {
       rawWarning = 'warn_pushup_elbow_align';
       rawScore -= 16;
       rawCorrect = false;
       rawErrorJoints = [LM.LEFT_ELBOW, LM.RIGHT_ELBOW];
     }
+  }
+  if (rawCorrect && neckGapDip !== null && baselineNeckGapDip > 0.14 && neckGapDip < baselineNeckGapDip * 0.52) {
+    rawWarning = 'warn_shoulder_elevation';
+    rawScore -= 16;
+    rawCorrect = false;
+    rawErrorJoints = [LM.LEFT_SHOULDER, LM.RIGHT_SHOULDER];
   }
 
   const temporal = updateTemporalPosture(state, rawCorrect, rawWarning, rawErrorJoints, 2);
@@ -1721,6 +2134,7 @@ function analyzeTricepDip(lm, state, th) {
       postureWindow: temporal.postureWindow,
       violationStreaks: temporal.violationStreaks,
       anyErrorStreak: temporal.anyErrorStreak,
+      baselineNeckGapDip,
     },
   });
 
@@ -1736,6 +2150,12 @@ function analyzeTricepExtension(lm, state, th) {
   const upperArmAngle = hasHip ? calculateAngle(arm.hip, arm.shoulder, arm.elbow) : 0;
   const elbowMovingExcessively = upperArmAngle > 42 && upperArmAngle < 135;
 
+  let baselineTrunkLeanExt = state.baselineTrunkLeanExt ?? trunkLean;
+  if ((state.stage || 'START_POSITION') === 'START_POSITION' && elbowAngle <= (th.start || 70)) {
+    baselineTrunkLeanExt = 0.7 * baselineTrunkLeanExt + 0.3 * trunkLean;
+  }
+  const torsoSwingExt = Math.abs(trunkLean - baselineTrunkLeanExt);
+
   let rawScore = 96;
   let rawWarning = '';
   let rawCorrect = true;
@@ -1746,7 +2166,7 @@ function analyzeTricepExtension(lm, state, th) {
     rawScore -= 22;
     rawCorrect = false;
     rawErrorJoints = [arm.elbowIdx, arm.shoulderIdx];
-  } else if (trunkLean > 18) {
+  } else if (trunkLean > 18 || torsoSwingExt > 12) {
     rawWarning = 'warn_torso_upright';
     rawScore -= 18;
     rawCorrect = false;
@@ -1777,6 +2197,7 @@ function analyzeTricepExtension(lm, state, th) {
       postureWindow: temporal.postureWindow,
       violationStreaks: temporal.violationStreaks,
       anyErrorStreak: temporal.anyErrorStreak,
+      baselineTrunkLeanExt,
     },
   });
 
@@ -1844,7 +2265,7 @@ function analyzeShoulderPress(lm, state, th) {
     leftOk &&
     rightOk &&
     (Math.abs(lm[LM.LEFT_WRIST].y - lm[LM.RIGHT_WRIST].y) / torsoLen > (th.maxWristAsymNorm || 0.30) ||
-      Math.abs(leftElb - rightElb) > (th.maxElbowAsym || 24) ||
+      Math.abs(leftElb - rightElb) > (th.maxElbowAsym || 20) ||
       (leftWristAbove > 0.30 && rightWristAbove < 0.08) ||
       (rightWristAbove > 0.30 && leftWristAbove < 0.08))
   ) {
@@ -1981,9 +2402,28 @@ function analyzeLateralRaise(lm, state, th) {
 // 9. FRONT RAISE
 function analyzeFrontRaise(lm, state, th) {
   const arm = getBestArmLandmarks(lm);
+  const leftFrontOk =
+    isLandmarkReliable(lm[LM.LEFT_SHOULDER], 0.55) &&
+    isLandmarkReliable(lm[LM.LEFT_WRIST], 0.55) &&
+    isLandmarkReliable(lm[LM.LEFT_HIP], 0.5);
+  const rightFrontOk =
+    isLandmarkReliable(lm[LM.RIGHT_SHOULDER], 0.55) &&
+    isLandmarkReliable(lm[LM.RIGHT_WRIST], 0.55) &&
+    isLandmarkReliable(lm[LM.RIGHT_HIP], 0.5);
+  const leftElev = leftFrontOk ? calculateAngle(lm[LM.LEFT_HIP], lm[LM.LEFT_SHOULDER], lm[LM.LEFT_WRIST]) : null;
+  const rightElev = rightFrontOk ? calculateAngle(lm[LM.RIGHT_HIP], lm[LM.RIGHT_SHOULDER], lm[LM.RIGHT_WRIST]) : null;
   const elevation = calculateAngle(arm.hip, arm.shoulder, arm.wrist);
   const elbowAngle = calculateAngle(arm.shoulder, arm.elbow, arm.wrist);
   const trunkLean = calculateVerticalAngle(arm.shoulder, arm.hip);
+
+  const shoulderMidFr = leftFrontOk && rightFrontOk ? calculateMidpoint(lm[LM.LEFT_SHOULDER], lm[LM.RIGHT_SHOULDER]) : arm.shoulder;
+  const torsoLenFr = Math.max(0.12, calculateDistance(shoulderMidFr, arm.hip));
+  const noseOkFr = isLandmarkReliable(lm[LM.NOSE], 0.5);
+  const neckGapFr = noseOkFr ? (shoulderMidFr.y - lm[LM.NOSE].y) / torsoLenFr : null;
+  let baselineNeckGapFr = state.baselineNeckGapFr ?? neckGapFr;
+  if (neckGapFr !== null && (state.stage || 'START_POSITION') === 'START_POSITION' && elevation <= (th.start || 32)) {
+    baselineNeckGapFr = baselineNeckGapFr !== null ? 0.7 * baselineNeckGapFr + 0.3 * neckGapFr : neckGapFr;
+  }
 
   let rawScore = 96;
   let rawWarning = '';
@@ -2005,6 +2445,22 @@ function analyzeFrontRaise(lm, state, th) {
     rawScore -= 20;
     rawCorrect = false;
     rawErrorJoints = [arm.shoulderIdx, arm.hipIdx];
+  } else if (
+    leftElev !== null &&
+    rightElev !== null &&
+    Math.max(leftElev, rightElev) > 45 &&
+    Math.min(leftElev, rightElev) > 36 &&
+    Math.abs(leftElev - rightElev) > 26
+  ) {
+    rawWarning = 'warn_shoulder_symmetry';
+    rawScore -= 16;
+    rawCorrect = false;
+    rawErrorJoints = [LM.LEFT_WRIST, LM.RIGHT_WRIST];
+  } else if (elevation > 45 && neckGapFr !== null && baselineNeckGapFr > 0.14 && neckGapFr < baselineNeckGapFr * 0.52) {
+    rawWarning = 'warn_shoulder_elevation';
+    rawScore -= 16;
+    rawCorrect = false;
+    rawErrorJoints = [LM.LEFT_SHOULDER, LM.RIGHT_SHOULDER];
   }
 
   const temporal = updateTemporalPosture(state, rawCorrect, rawWarning, rawErrorJoints, 2);
@@ -2031,6 +2487,7 @@ function analyzeFrontRaise(lm, state, th) {
       postureWindow: temporal.postureWindow,
       violationStreaks: temporal.violationStreaks,
       anyErrorStreak: temporal.anyErrorStreak,
+      baselineNeckGapFr,
     },
   });
 
@@ -2051,20 +2508,67 @@ function analyzeArmCircles(lm, state, th) {
   const hipMid = calculateMidpoint(lm[LM.LEFT_HIP], lm[LM.RIGHT_HIP]);
   const trunkLean = calculateVerticalAngle(shoulderMid, hipMid);
 
+  const leftWristElev = calculateAngle(lm[LM.LEFT_HIP], lm[LM.LEFT_SHOULDER], lm[LM.LEFT_WRIST]);
+  const rightWristElev = calculateAngle(lm[LM.RIGHT_HIP], lm[LM.RIGHT_SHOULDER], lm[LM.RIGHT_WRIST]);
+  const bothArmsReliable =
+    isLandmarkReliable(lm[LM.LEFT_SHOULDER], 0.5) &&
+    isLandmarkReliable(lm[LM.RIGHT_SHOULDER], 0.5) &&
+    isLandmarkReliable(lm[LM.LEFT_ELBOW], 0.5) &&
+    isLandmarkReliable(lm[LM.RIGHT_ELBOW], 0.5) &&
+    isLandmarkReliable(lm[LM.LEFT_WRIST], 0.5) &&
+    isLandmarkReliable(lm[LM.RIGHT_WRIST], 0.5);
+  const oneArmHangingAtSide =
+    bothArmsReliable &&
+    Math.max(leftAb, rightAb) > 65 &&
+    Math.min(leftAb, rightAb) < 25 &&
+    Math.min(leftWristElev, rightWristElev) < 28;
+  const bothRaisedUneven = leftAb > 32 && rightAb > 32 && Math.abs(leftAb - rightAb) > 40;
+
   const now = typeof state._nowMs === 'number' ? state._nowMs : (performance.now ? performance.now() : Date.now());
   let sweepDeg = state.sweepDeg || 0;
+  let signedSweepDeg = state.signedSweepDeg || 0;
+  let quadMask = state.quadMask || 0;
+  let circleFaultEmitted = Boolean(state.circleFaultEmitted);
   let lastTheta = state.lastTheta;
   let lastRepTime = state.lastRepTime || 0;
   let peakElevationInCircle = Math.max(state.peakElevationInCircle || 0, elevation);
   let lowArmFrames = elevation < 28 ? (state.lowArmFrames || 0) + 1 : 0;
   let badFramesInCircle = state.badFramesInCircle || 0;
+  let circleErrorKey = state.circleErrorKey || '';
+  let circleErrorJoints = Array.isArray(state.circleErrorJoints) ? [...state.circleErrorJoints] : [];
   let repCompleted = false;
   let repValid = false;
+  let repOutcome = null;
+  let completedCircleErrorKey = '';
+  let completedCircleJoints = [];
+
+  let abortedCircleBad = false;
+  let abortedCircleErr = '';
+  let abortedCircleJoints = [];
+  let abortedIncomplete = false;
+  let lastCircleBadReportMs = state.lastCircleBadReportMs || 0;
+  const invalidCircleCdOk = lastRepTime <= 0 || now - Math.max(lastRepTime, lastCircleBadReportMs) >= Math.min(240, th.minRepMs * 0.45);
 
   if (lowArmFrames >= 6) {
+    if (!circleFaultEmitted && badFramesInCircle >= 1 && sweepDeg >= 40 && invalidCircleCdOk) {
+      abortedCircleBad = true;
+      abortedCircleErr = circleErrorKey || 'warn_raise_arms_higher';
+      abortedCircleJoints = circleErrorJoints;
+      lastRepTime = now;
+    } else if (!circleFaultEmitted && sweepDeg >= 120 && invalidCircleCdOk) {
+      abortedIncomplete = true;
+      abortedCircleErr = 'warn_complete_movement';
+      abortedCircleJoints = [];
+      lastRepTime = now;
+    }
     sweepDeg = 0;
+    signedSweepDeg = 0;
+    quadMask = 0;
+    circleFaultEmitted = false;
     peakElevationInCircle = elevation;
     badFramesInCircle = 0;
+    circleErrorKey = '';
+    circleErrorJoints = [];
   }
 
   let rawScore = 96;
@@ -2082,9 +2586,9 @@ function analyzeArmCircles(lm, state, th) {
     rawScore -= 18;
     rawCorrect = false;
     rawErrorJoints = [LM.LEFT_ELBOW, LM.RIGHT_ELBOW];
-  } else if (sweepDeg > 40 && leftAb > 32 && rightAb > 32 && Math.abs(leftAb - rightAb) > 40) {
+  } else if ((sweepDeg > 40 && bothRaisedUneven) || oneArmHangingAtSide) {
     rawWarning = 'warn_shoulder_symmetry';
-    rawScore -= 16;
+    rawScore -= 18;
     rawCorrect = false;
     rawErrorJoints = [LM.LEFT_ELBOW, LM.RIGHT_ELBOW];
   } else if (sweepDeg > 140 && peakElevationInCircle < th.minElevation) {
@@ -2094,56 +2598,124 @@ function analyzeArmCircles(lm, state, th) {
     rawErrorJoints = [arm.shoulderIdx, arm.wristIdx];
   }
 
-  if (!rawCorrect && sweepDeg > 20) badFramesInCircle += 1;
   const temporal = updateTemporalPosture(state, rawCorrect, rawWarning, rawErrorJoints, 2);
 
-  if (lastTheta !== undefined) {
+  if (!abortedCircleBad && !abortedIncomplete && lastTheta !== undefined) {
     let delta = thetaDeg - lastTheta;
     if (delta > 180) delta -= 360;
     if (delta < -180) delta += 360;
     if (Math.abs(delta) >= 5 && elevation >= 32) {
       sweepDeg += Math.abs(delta);
+      signedSweepDeg += delta;
+      const qBit = thetaDeg >= 0 ? (thetaDeg < 90 ? 1 : 2) : (thetaDeg < -90 ? 4 : 8);
+      quadMask |= qBit;
     }
-    const circleFormOk = temporal.confirmedCorrect && rawCorrect && badFramesInCircle < 2 && peakElevationInCircle >= th.minElevation;
+    if (!rawCorrect && (sweepDeg > 10 || elevation >= 28)) {
+      badFramesInCircle += 1;
+      if (!circleErrorKey && rawWarning) {
+        circleErrorKey = rawWarning;
+        circleErrorJoints = rawErrorJoints;
+      }
+    }
+    const quadCount = (quadMask & 1 ? 1 : 0) + (quadMask & 2 ? 1 : 0) + (quadMask & 4 ? 1 : 0) + (quadMask & 8 ? 1 : 0);
+    const isPendulumFake = sweepDeg >= 200 && (quadCount <= 2 || Math.abs(signedSweepDeg) < 120);
+    const circleFormOk =
+      !circleFaultEmitted &&
+      temporal.confirmedCorrect &&
+      rawCorrect &&
+      badFramesInCircle < 2 &&
+      peakElevationInCircle >= th.minElevation &&
+      quadCount >= 3 &&
+      Math.abs(signedSweepDeg) >= 240;
     const validCdOk = lastRepTime <= 0 || now - lastRepTime >= th.minRepMs;
-    const invalidCdOk = lastRepTime <= 0 || now - lastRepTime >= Math.min(280, th.minRepMs * 0.45);
-    if (sweepDeg >= 300 && (circleFormOk ? validCdOk : invalidCdOk)) {
-      repCompleted = true;
-      repValid = circleFormOk && validCdOk;
+    const invalidCdOk = lastRepTime <= 0 || now - lastRepTime >= Math.min(240, th.minRepMs * 0.45);
+    if ((sweepDeg >= 300 || isPendulumFake) && (circleFormOk ? validCdOk : invalidCdOk)) {
+      if (!circleFaultEmitted) {
+        repCompleted = true;
+        repValid = !isPendulumFake && circleFormOk && validCdOk;
+        repOutcome = repValid ? 'CORRECT' : 'INCORRECT';
+        if (!repValid) {
+          completedCircleErrorKey =
+            (isPendulumFake && !circleErrorKey ? 'warn_complete_movement' : '') ||
+            circleErrorKey ||
+            temporal.confirmedWarningKey ||
+            rawWarning ||
+            (peakElevationInCircle < th.minElevation ? 'warn_raise_arms_higher' : 'warn_full_rom');
+          completedCircleJoints = circleErrorJoints.length ? circleErrorJoints : (temporal.confirmedErrorJoints || rawErrorJoints || []);
+        }
+        lastRepTime = now;
+      }
       sweepDeg = 0;
+      signedSweepDeg = 0;
+      quadMask = 0;
+      circleFaultEmitted = false;
       peakElevationInCircle = elevation;
       badFramesInCircle = 0;
+      circleErrorKey = '';
+      circleErrorJoints = [];
+    } else if (!circleFaultEmitted && !temporal.confirmedCorrect && badFramesInCircle >= 5 && sweepDeg < 300 && now - Math.max(lastRepTime, lastCircleBadReportMs) >= 1100) {
+      repCompleted = true;
+      repValid = false;
+      repOutcome = 'INCORRECT';
+      circleFaultEmitted = true;
+      completedCircleErrorKey = circleErrorKey || temporal.confirmedWarningKey || rawWarning || 'warn_raise_arms_higher';
+      completedCircleJoints = circleErrorJoints.length ? circleErrorJoints : (temporal.confirmedErrorJoints || rawErrorJoints || []);
+      badFramesInCircle = 0;
       lastRepTime = now;
+      lastCircleBadReportMs = now;
     }
+  } else if (abortedCircleBad || abortedIncomplete) {
+    repCompleted = true;
+    repValid = false;
+    repOutcome = abortedCircleBad ? 'INCORRECT' : 'INCOMPLETE';
+    completedCircleErrorKey = abortedCircleErr;
+    completedCircleJoints = abortedCircleJoints;
   }
+
+  const circleFinalCorrect = repCompleted ? repValid : temporal.confirmedCorrect;
+  const circleFinalWarning =
+    repCompleted && !repValid
+      ? completedCircleErrorKey || 'warn_full_rom'
+      : temporal.confirmedWarningKey || 'correct_form';
+  const circleFinalJoints =
+    repCompleted && !repValid
+      ? completedCircleJoints
+      : temporal.confirmedErrorJoints;
 
   return {
     newState: {
       stage: sweepDeg > 10 ? 'ECCENTRIC_PHASE' : 'START_POSITION',
       sweepDeg,
+      signedSweepDeg,
+      quadMask,
+      circleFaultEmitted,
       peakElevationInCircle,
       lowArmFrames,
       badFramesInCircle,
+      circleErrorKey,
+      circleErrorJoints,
       lastTheta: thetaDeg,
       lastRepTime,
+      lastCircleBadReportMs,
       lastAngle: elevation,
       postureWindow: temporal.postureWindow,
       violationStreaks: temporal.violationStreaks,
       anyErrorStreak: temporal.anyErrorStreak,
     },
-    phase: repCompleted ? (repValid ? 'VALID_REP' : 'INVALID_REP') : (sweepDeg > 10 ? 'ECCENTRIC_PHASE' : 'START_POSITION'),
+    phase: repCompleted ? (repValid ? 'VALID_REP' : repOutcome === 'INCOMPLETE' ? 'CONCENTRIC_PHASE' : 'INVALID_REP') : (sweepDeg > 10 ? 'ECCENTRIC_PHASE' : 'START_POSITION'),
     repCompleted,
     repValid,
-    repOutcome: repCompleted ? (repValid ? 'CORRECT' : 'INCORRECT') : null,
-    errorJoints: temporal.confirmedErrorJoints,
+    repOutcome: repCompleted ? (repOutcome || (repValid ? 'CORRECT' : 'INCORRECT')) : null,
+    repErrors: repCompleted && !repValid ? [circleFinalWarning] : [],
+    errorJoints: circleFinalJoints,
     mainAngle: elevation,
     hipAngle: 180 - trunkLean,
     angles: { main: elevation, shoulder: elevation },
-    formScore: Math.max(45, temporal.confirmedCorrect ? rawScore : Math.min(rawScore, 68)),
-    statusLabel: temporal.confirmedCorrect ? 'correct_form' : 'incorrect_form',
-    warningKey: temporal.confirmedWarningKey || 'correct_form',
-    statusLevel: temporal.confirmedCorrect ? 'green' : 'red',
-    isFormCorrect: temporal.confirmedCorrect,
+    formScore: Math.max(45, circleFinalCorrect ? rawScore : Math.min(rawScore, 68)),
+    statusLabel: circleFinalCorrect ? 'correct_form' : 'incorrect_form',
+    warningKey: circleFinalWarning,
+    statusLevel: circleFinalCorrect ? 'green' : 'red',
+    isFormCorrect: circleFinalCorrect,
   };
 }
 
@@ -2249,6 +2821,15 @@ function analyzeLunge(lm, state, th) {
       rawScore -= 16;
       rawCorrect = false;
       rawErrorJoints = [LM.LEFT_HIP, LM.RIGHT_HIP];
+    } else if (
+      isLandmarkReliable(leg.heel, 0.65) &&
+      isLandmarkReliable(leg.footIndex, 0.65) &&
+      leg.footIndex.y - leg.heel.y > torsoLen * 0.14
+    ) {
+      rawWarning = 'warn_squat_heels';
+      rawScore -= 18;
+      rawCorrect = false;
+      rawErrorJoints = [leg.ankleIdx, leg.heelIdx];
     }
   }
 
@@ -2291,8 +2872,9 @@ function analyzeCalfRaise(lm, state, th) {
   const hasToe = isLandmarkReliable(leg.footIndex, 0.5);
   const currentLiftMetric = hasToe ? (leg.footIndex.y - ankleRef.y) / shinLen : -ankleRef.y / shinLen;
 
-  let baseMetric = state.baseLiftMetric ?? currentLiftMetric;
-  if ((state.stage || 'START_POSITION') === 'START_POSITION' && currentLiftMetric <= baseMetric + 0.025) {
+  const toeModeChanged = state.calfHadToe !== undefined && state.calfHadToe !== hasToe;
+  let baseMetric = toeModeChanged || state.baseLiftMetric === undefined ? currentLiftMetric : state.baseLiftMetric;
+  if (!toeModeChanged && (state.stage || 'START_POSITION') === 'START_POSITION' && currentLiftMetric <= baseMetric + 0.025) {
     baseMetric = 0.8 * baseMetric + 0.2 * currentLiftMetric;
   }
 
@@ -2343,6 +2925,7 @@ function analyzeCalfRaise(lm, state, th) {
       violationStreaks: temporal.violationStreaks,
       anyErrorStreak: temporal.anyErrorStreak,
       baseLiftMetric: baseMetric,
+      calfHadToe: hasToe,
     },
   });
 
@@ -2366,7 +2949,7 @@ function analyzeGluteBridge(lm, state, th) {
   let rawCorrect = true;
   let rawErrorJoints = [];
 
-  if (signedHipOffset < -0.10) {
+  if (signedHipOffset < -0.075) {
     rawWarning = 'warn_pushup_hips_high';
     rawScore -= 20;
     rawCorrect = false;
@@ -2428,6 +3011,11 @@ function analyzeLegRaise(lm, state, th) {
   const thighAngle = calculateAngle(leg.shoulder, leg.hip, leg.knee);
   const legAngle = Math.min(fullLegAngle, thighAngle);
   const kneeAngle = calculateAngle(leg.hip, leg.knee, leg.ankle);
+  const torsoLenLegRaise = Math.max(0.12, calculateDistance(leg.shoulder, leg.hip));
+  let baseHipYLeg = state.baseHipYLeg ?? leg.hip.y;
+  if ((state.stage || 'START_POSITION') === 'START_POSITION' && legAngle >= th.start) {
+    baseHipYLeg = 0.8 * baseHipYLeg + 0.2 * leg.hip.y;
+  }
 
   let rawScore = 96;
   let rawWarning = '';
@@ -2439,6 +3027,11 @@ function analyzeLegRaise(lm, state, th) {
     rawScore -= 22;
     rawCorrect = false;
     rawErrorJoints = [leg.kneeIdx, leg.ankleIdx];
+  } else if (baseHipYLeg - leg.hip.y > torsoLenLegRaise * 0.25) {
+    rawWarning = 'warn_keep_hips_on_mat';
+    rawScore -= 18;
+    rawCorrect = false;
+    rawErrorJoints = [leg.hipIdx];
   }
 
   const temporal = updateTemporalPosture(state, rawCorrect, rawWarning, rawErrorJoints, 2);
@@ -2465,6 +3058,7 @@ function analyzeLegRaise(lm, state, th) {
       postureWindow: temporal.postureWindow,
       violationStreaks: temporal.violationStreaks,
       anyErrorStreak: temporal.anyErrorStreak,
+      baseHipYLeg,
     },
   });
 
@@ -2476,6 +3070,16 @@ function analyzeWallSit(lm, state, th) {
   const leg = getBestLegLandmarks(lm);
   const kneeAngle = calculateAngle(leg.hip, leg.knee, leg.ankle);
   const trunkLean = isLandmarkReliable(leg.shoulder, 0.45) ? calculateVerticalAngle(leg.shoulder, leg.hip) : 0;
+  if (trunkLean > 58) {
+    return unreadyResult(state, 'warn_adjust_camera');
+  }
+
+  const bothHipsOk = isLandmarkReliable(lm[LM.LEFT_HIP], 0.5) && isLandmarkReliable(lm[LM.RIGHT_HIP], 0.5);
+  const bothKneesOk = isLandmarkReliable(lm[LM.LEFT_KNEE], 0.55) && isLandmarkReliable(lm[LM.RIGHT_KNEE], 0.55);
+  const bothAnklesOk = isLandmarkReliable(lm[LM.LEFT_ANKLE], 0.55) && isLandmarkReliable(lm[LM.RIGHT_ANKLE], 0.55);
+  const hipWidth = bothHipsOk ? Math.abs(lm[LM.LEFT_HIP].x - lm[LM.RIGHT_HIP].x) : 0;
+  const ankleWidth = bothAnklesOk ? Math.abs(lm[LM.LEFT_ANKLE].x - lm[LM.RIGHT_ANKLE].x) : 0;
+  const torsoLen = isLandmarkReliable(leg.shoulder, 0.45) ? Math.max(0.12, calculateDistance(leg.shoulder, leg.hip)) : 0.25;
 
   let rawScore = 98;
   let rawWarning = '';
@@ -2497,15 +3101,30 @@ function analyzeWallSit(lm, state, th) {
     rawScore -= 20;
     rawCorrect = false;
     rawErrorJoints = [leg.shoulderIdx, leg.hipIdx];
+  } else if (hipWidth > 0.08 && bothKneesOk && ankleWidth > 0.08 && Math.abs(lm[LM.LEFT_KNEE].x - lm[LM.RIGHT_KNEE].x) < ankleWidth * 0.78) {
+    rawWarning = 'warn_squat_valgus';
+    rawScore -= 22;
+    rawCorrect = false;
+    rawErrorJoints = [LM.LEFT_KNEE, LM.RIGHT_KNEE];
+  } else if (hipWidth > 0.08 && Math.abs(lm[LM.LEFT_HIP].y - lm[LM.RIGHT_HIP].y) > torsoLen * 0.16) {
+    rawWarning = 'warn_squat_uneven';
+    rawScore -= 16;
+    rawCorrect = false;
+    rawErrorJoints = [LM.LEFT_HIP, LM.RIGHT_HIP];
   }
 
   const temporal = updateTemporalPosture(state, rawCorrect, rawWarning, rawErrorJoints, 2);
   const now = typeof state._nowMs === 'number' ? state._nowMs : (performance.now ? performance.now() : Date.now());
-  const dt = state.lastTickMs ? Math.min(1000, Math.max(0, now - state.lastTickMs)) : 0;
+  const rawDt = state.lastTickMs ? now - state.lastTickMs : 0;
+  const dt = rawDt > 0 && rawDt <= 1600 ? rawDt : 0;
   const holdInterval = th.holdIntervalMs || 5000;
-  const invalidHoldInterval = Math.min(3000, holdInterval);
-  let validHoldMs = (state.validHoldMs || 0) + (temporal.confirmedCorrect ? dt : 0);
-  let invalidHoldMs = (state.invalidHoldMs || 0) + (!temporal.confirmedCorrect ? dt : 0);
+  const invalidHoldInterval = Math.min(2000, holdInterval);
+  let validHoldMs = temporal.confirmedCorrect
+    ? (state.validHoldMs || 0) + dt
+    : Math.max(0, (state.validHoldMs || 0) - dt * 1.5);
+  let invalidHoldMs = !temporal.confirmedCorrect
+    ? (state.invalidHoldMs || 0) + dt
+    : Math.max(0, (state.invalidHoldMs || 0) - dt * 1.5);
   let repCompleted = false;
   let repValid = false;
   let repOutcome = null;
@@ -2521,6 +3140,7 @@ function analyzeWallSit(lm, state, th) {
     invalidHoldMs -= invalidHoldInterval;
   }
 
+  const wsWarnKey = temporal.confirmedWarningKey || (!repValid && repCompleted ? 'warn_squat_go_deeper' : 'correct_form');
   return {
     newState: {
       stage: temporal.confirmedCorrect ? 'HOLD' : 'ADJUST',
@@ -2536,13 +3156,14 @@ function analyzeWallSit(lm, state, th) {
     repCompleted,
     repValid,
     repOutcome,
+    repErrors: repCompleted && !repValid ? [wsWarnKey] : [],
     errorJoints: temporal.confirmedErrorJoints,
     mainAngle: kneeAngle,
     hipAngle: 180 - trunkLean,
     angles: { main: kneeAngle, knee: kneeAngle, hip: 180 - trunkLean },
     formScore: Math.max(35, temporal.confirmedCorrect ? rawScore : Math.min(rawScore, 68)),
     statusLabel: temporal.confirmedCorrect ? 'correct_form' : 'incorrect_form',
-    warningKey: temporal.confirmedWarningKey || 'correct_form',
+    warningKey: wsWarnKey,
     statusLevel: temporal.confirmedCorrect ? 'green' : 'red',
     isFormCorrect: temporal.confirmedCorrect,
   };
@@ -2593,11 +3214,16 @@ function analyzePlank(lm, state, th) {
   const statusLevel = temporal.confirmedCorrect ? (temporal.pendingWarningKey || bodyAngle < 167 ? 'yellow' : 'green') : 'red';
 
   const now = typeof state._nowMs === 'number' ? state._nowMs : (performance.now ? performance.now() : Date.now());
-  const dt = state.lastTickMs ? Math.min(1000, Math.max(0, now - state.lastTickMs)) : 0;
+  const rawDt = state.lastTickMs ? now - state.lastTickMs : 0;
+  const dt = rawDt > 0 && rawDt <= 1600 ? rawDt : 0;
   const holdInterval = th.holdIntervalMs || 5000;
-  const invalidHoldInterval = Math.min(3000, holdInterval);
-  let validHoldMs = (state.validHoldMs || 0) + (temporal.confirmedCorrect ? dt : 0);
-  let invalidHoldMs = (state.invalidHoldMs || 0) + (!temporal.confirmedCorrect ? dt : 0);
+  const invalidHoldInterval = Math.min(2000, holdInterval);
+  let validHoldMs = temporal.confirmedCorrect
+    ? (state.validHoldMs || 0) + dt
+    : Math.max(0, (state.validHoldMs || 0) - dt * 1.5);
+  let invalidHoldMs = !temporal.confirmedCorrect
+    ? (state.invalidHoldMs || 0) + dt
+    : Math.max(0, (state.invalidHoldMs || 0) - dt * 1.5);
   let repCompleted = false;
   let repValid = false;
   let repOutcome = null;
@@ -2613,6 +3239,7 @@ function analyzePlank(lm, state, th) {
     invalidHoldMs -= invalidHoldInterval;
   }
 
+  const plankWarnKey = temporal.confirmedWarningKey || (repCompleted && !repValid ? 'warn_plank_sagging' : 'correct_form');
   return {
     newState: {
       stage: temporal.confirmedCorrect ? 'HOLD' : 'ADJUST',
@@ -2628,13 +3255,14 @@ function analyzePlank(lm, state, th) {
     repCompleted,
     repValid,
     repOutcome,
+    repErrors: repCompleted && !repValid ? [plankWarnKey] : [],
     errorJoints: temporal.confirmedErrorJoints,
     mainAngle: bodyAngle,
     hipAngle: bodyAngle,
     angles: { main: bodyAngle, hip: bodyAngle },
     formScore: Math.max(35, temporal.confirmedCorrect ? rawScore : Math.min(rawScore, 68)),
     statusLabel: temporal.confirmedCorrect ? (statusLevel === 'yellow' ? 'adjust_position' : 'correct_form') : 'incorrect_form',
-    warningKey: temporal.confirmedWarningKey || 'correct_form',
+    warningKey: plankWarnKey,
     statusLevel,
     isFormCorrect: temporal.confirmedCorrect,
   };
@@ -2726,10 +3354,10 @@ function analyzeSitup(lm, state, th) {
     rawCorrect = false;
     rawErrorJoints = [leg.ankleIdx];
   } else if (kneeAngle > 145) {
-    rawWarning = 'warn_adjust_camera';
-    rawScore -= 14;
+    rawWarning = 'warn_bend_knees_bridge';
+    rawScore -= 18;
     rawCorrect = false;
-    rawErrorJoints = [leg.kneeIdx];
+    rawErrorJoints = [leg.kneeIdx, leg.hipIdx];
   }
 
   const temporal = updateTemporalPosture(state, rawCorrect, rawWarning, rawErrorJoints, 2);
@@ -2777,61 +3405,200 @@ function runAlternatingCycle({
   angles,
 }) {
   const now = typeof state._nowMs === 'number' ? state._nowMs : (performance.now ? performance.now() : Date.now());
+  const frameDtMs = state.lastFrameNowMs > 0 ? Math.max(0, Math.min(250, now - state.lastFrameNowMs)) : 0;
+  const cooldownCleared = (state.lastRepTime || 0) <= 0 || now - state.lastRepTime >= minRepMs;
+  const invalidDebounceCleared = (state.lastRepTime || 0) <= 0 || now - state.lastRepTime >= Math.min(180, minRepMs * 0.45);
   let lastSide = state.lastSide || null;
   let sameSideCleared = state.sameSideCleared !== undefined ? Boolean(state.sameSideCleared) : true;
+  let repEmittedForSide = state.repEmittedForSide || null;
   let lastRepTime = state.lastRepTime || 0;
-  let badMoveFrames = !temporal.confirmedCorrect && !isNeutral ? (state.badMoveFrames || 0) + 1 : 0;
+
+  // Persistent excursion memory: never erased by a single momentary good frame before neutral or rep count
+  let badMoveFrames = state.badMoveFrames || 0;
+  let badMoveMs = state.badMoveMs || 0;
+  let rawBadMoveFrames = state.rawBadMoveFrames || 0;
+  let postEmitBadFrames = state.postEmitBadFrames || 0;
+  let postEmitBadMs = state.postEmitBadMs || 0;
+  let nonNeutralMoveFrames = state.nonNeutralMoveFrames || 0;
+  let nonNeutralMoveMs = state.nonNeutralMoveMs || 0;
+  let neutralBadFrames = !temporal.confirmedCorrect && isNeutral ? (state.neutralBadFrames || 0) + 1 : 0;
+  let neutralBadMs = !temporal.confirmedCorrect && isNeutral ? (state.neutralBadMs || 0) + frameDtMs : 0;
+  let lastBadWarning = !temporal.confirmedCorrect
+    ? (temporal.confirmedWarningKey || state.lastBadWarning || '')
+    : (temporal.rawIsCorrect === false && temporal.rawWarningKey && !state.lastBadWarning)
+    ? temporal.rawWarningKey
+    : (state.lastBadWarning || '');
+  let lastBadJoints =
+    !temporal.confirmedCorrect && temporal.confirmedErrorJoints.length
+      ? temporal.confirmedErrorJoints
+      : (temporal.rawIsCorrect === false && temporal.rawErrorJoints?.length && !(state.lastBadJoints?.length))
+      ? temporal.rawErrorJoints
+      : (state.lastBadJoints || []);
+
+  const currentActiveSide = leftActive ? 'LEFT' : rightActive ? 'RIGHT' : null;
+  if (currentActiveSide && repEmittedForSide && repEmittedForSide !== currentActiveSide && repEmittedForSide !== 'PARTIAL') {
+    // Clean transition to the opposite leg/side starts a fresh excursion
+    repEmittedForSide = null;
+    postEmitBadFrames = 0;
+    postEmitBadMs = 0;
+  }
+
+  if (!isNeutral) {
+    if (!repEmittedForSide) {
+      if (!temporal.confirmedCorrect) {
+        badMoveFrames += 1;
+        badMoveMs += frameDtMs;
+      }
+      if (temporal.rawIsCorrect === false && temporal.rawWarningKey) {
+        rawBadMoveFrames += 1;
+        if (badMoveFrames === 0) badMoveMs += frameDtMs;
+      }
+      if (!leftActive && !rightActive) {
+        nonNeutralMoveFrames += 1;
+        nonNeutralMoveMs += frameDtMs;
+      }
+    } else if (!temporal.confirmedCorrect) {
+      postEmitBadFrames += 1;
+      postEmitBadMs += frameDtMs;
+    } else {
+      postEmitBadFrames = 0;
+      postEmitBadMs = 0;
+    }
+  }
+
   let repCompleted = false;
   let repValid = false;
+  let repOutcome = null;
   let phase = 'START_POSITION';
 
   if (isNeutral) {
+    const hasUncountedBad =
+      !repEmittedForSide &&
+      (badMoveFrames >= 2 ||
+        (badMoveFrames >= 1 && badMoveMs >= 120) ||
+        rawBadMoveFrames >= 2 ||
+        (rawBadMoveFrames >= 1 && badMoveMs >= 120));
+    const hasPartialIncomplete =
+      !repEmittedForSide &&
+      !hasUncountedBad &&
+      nonNeutralMoveFrames >= 2 &&
+      nonNeutralMoveMs >= 120;
+
+    if ((hasUncountedBad || (neutralBadFrames >= 6 && neutralBadMs >= 950)) && invalidDebounceCleared) {
+      repCompleted = true;
+      repValid = false;
+      repOutcome = 'INCORRECT';
+      lastRepTime = now;
+      phase = 'INVALID_REP';
+      lastBadWarning = lastBadWarning || temporal.confirmedWarningKey || temporal.rawWarningKey || 'incorrect_form';
+      lastBadJoints = lastBadJoints.length ? lastBadJoints : (temporal.confirmedErrorJoints || temporal.rawErrorJoints || []);
+      neutralBadFrames = 0;
+      neutralBadMs = 0;
+    } else if (hasPartialIncomplete && invalidDebounceCleared) {
+      repCompleted = true;
+      repValid = false;
+      repOutcome = 'INCOMPLETE';
+      lastRepTime = now;
+      phase = 'CONCENTRIC_PHASE';
+      lastBadWarning = 'warn_full_rom';
+      lastBadJoints = [];
+    } else {
+      phase = 'START_POSITION';
+    }
     sameSideCleared = true;
-    phase = 'START_POSITION';
+    repEmittedForSide = null;
     badMoveFrames = 0;
+    badMoveMs = 0;
+    rawBadMoveFrames = 0;
+    postEmitBadFrames = 0;
+    postEmitBadMs = 0;
+    nonNeutralMoveFrames = 0;
+    nonNeutralMoveMs = 0;
   }
 
-  const cooldownCleared = lastRepTime <= 0 || now - lastRepTime >= minRepMs;
-  const invalidDebounceCleared = lastRepTime <= 0 || now - lastRepTime >= Math.min(280, minRepMs * 0.45);
-  const altFormOk = temporal.confirmedCorrect && temporal.rawIsCorrect;
+  const hadCycleFault =
+    !repCompleted &&
+    !isNeutral &&
+    !repEmittedForSide &&
+    (badMoveFrames >= 1 || rawBadMoveFrames >= 1);
+  const altFormOk = temporal.confirmedCorrect && temporal.rawIsCorrect && !hadCycleFault;
   const sideReadyL = leftActive && (lastSide !== 'LEFT' || sameSideCleared);
   const sideReadyR = rightActive && (lastSide !== 'RIGHT' || sameSideCleared);
   const canCountLeft = sideReadyL && (altFormOk ? cooldownCleared : invalidDebounceCleared);
   const canCountRight = sideReadyR && (altFormOk ? cooldownCleared : invalidDebounceCleared);
 
-  if (canCountLeft) {
-    repCompleted = true;
-    repValid = altFormOk;
-    lastSide = 'LEFT';
-    sameSideCleared = false;
-    lastRepTime = now;
-    badMoveFrames = 0;
-    phase = repValid ? 'VALID_REP' : 'INVALID_REP';
-  } else if (canCountRight) {
-    repCompleted = true;
-    repValid = altFormOk;
-    lastSide = 'RIGHT';
-    sameSideCleared = false;
-    lastRepTime = now;
-    badMoveFrames = 0;
-    phase = repValid ? 'VALID_REP' : 'INVALID_REP';
-  } else if (!temporal.confirmedCorrect && badMoveFrames >= 8 && cooldownCleared) {
-    repCompleted = true;
-    repValid = false;
-    lastRepTime = now;
-    badMoveFrames = 0;
-    phase = 'INVALID_REP';
-  } else if (leftActive || rightActive) {
-    phase = 'PEAK_ROM';
+  if (!repCompleted) {
+    if (canCountLeft) {
+      repCompleted = true;
+      repValid = altFormOk;
+      repOutcome = repValid ? 'CORRECT' : 'INCORRECT';
+      lastSide = 'LEFT';
+      sameSideCleared = false;
+      repEmittedForSide = 'LEFT';
+      lastRepTime = now;
+      badMoveFrames = 0;
+      badMoveMs = 0;
+      rawBadMoveFrames = 0;
+      postEmitBadFrames = 0;
+      postEmitBadMs = 0;
+      nonNeutralMoveFrames = 0;
+      nonNeutralMoveMs = 0;
+      neutralBadFrames = 0;
+      neutralBadMs = 0;
+      phase = repValid ? 'VALID_REP' : 'INVALID_REP';
+    } else if (canCountRight) {
+      repCompleted = true;
+      repValid = altFormOk;
+      repOutcome = repValid ? 'CORRECT' : 'INCORRECT';
+      lastSide = 'RIGHT';
+      sameSideCleared = false;
+      repEmittedForSide = 'RIGHT';
+      lastRepTime = now;
+      badMoveFrames = 0;
+      badMoveMs = 0;
+      rawBadMoveFrames = 0;
+      postEmitBadFrames = 0;
+      postEmitBadMs = 0;
+      nonNeutralMoveFrames = 0;
+      nonNeutralMoveMs = 0;
+      neutralBadFrames = 0;
+      neutralBadMs = 0;
+      phase = repValid ? 'VALID_REP' : 'INVALID_REP';
+    } else if (
+      !temporal.confirmedCorrect &&
+      ((!repEmittedForSide && badMoveFrames >= 5 && badMoveMs >= 650) ||
+        (repEmittedForSide && postEmitBadFrames >= 5 && postEmitBadMs >= 900)) &&
+      invalidDebounceCleared
+    ) {
+      repCompleted = true;
+      repValid = false;
+      repOutcome = 'INCORRECT';
+      repEmittedForSide = repEmittedForSide || 'PARTIAL';
+      lastRepTime = now;
+      badMoveFrames = 0;
+      badMoveMs = 0;
+      rawBadMoveFrames = 0;
+      postEmitBadFrames = 0;
+      postEmitBadMs = 0;
+      nonNeutralMoveFrames = 0;
+      nonNeutralMoveMs = 0;
+      neutralBadFrames = 0;
+      neutralBadMs = 0;
+      phase = 'INVALID_REP';
+    } else if (leftActive || rightActive) {
+      phase = 'PEAK_ROM';
+    }
   }
 
   const effectiveWarning =
     repCompleted && !repValid
-      ? temporal.confirmedWarningKey || temporal.rawWarningKey || 'incorrect_form'
+      ? (repOutcome === 'INCOMPLETE' ? 'warn_full_rom' : (lastBadWarning || temporal.confirmedWarningKey || temporal.rawWarningKey || 'incorrect_form'))
       : temporal.confirmedWarningKey || 'correct_form';
   const effectiveCorrect = repCompleted ? repValid : temporal.confirmedCorrect;
   const effectiveJoints = effectiveCorrect
     ? []
+    : (repCompleted && !repValid && lastBadJoints.length)
+    ? lastBadJoints
     : temporal.confirmedErrorJoints.length
     ? temporal.confirmedErrorJoints
     : temporal.rawErrorJoints || [];
@@ -2841,8 +3608,20 @@ function runAlternatingCycle({
       stage: lastSide || 'START_POSITION',
       lastSide,
       sameSideCleared,
+      repEmittedForSide,
       lastRepTime,
+      lastFrameNowMs: now,
       badMoveFrames,
+      badMoveMs,
+      rawBadMoveFrames,
+      postEmitBadFrames,
+      postEmitBadMs,
+      nonNeutralMoveFrames,
+      nonNeutralMoveMs,
+      neutralBadFrames,
+      neutralBadMs,
+      lastBadWarning: repCompleted || isNeutral ? '' : lastBadWarning,
+      lastBadJoints: repCompleted || isNeutral ? [] : lastBadJoints,
       lastAngle: metric,
       postureWindow: temporal.postureWindow,
       violationStreaks: temporal.violationStreaks,
@@ -2851,7 +3630,7 @@ function runAlternatingCycle({
     phase,
     repCompleted,
     repValid,
-    repOutcome: repCompleted ? (repValid ? 'CORRECT' : 'INCORRECT') : null,
+    repOutcome: repCompleted ? (repOutcome || (repValid ? 'CORRECT' : 'INCORRECT')) : null,
     errorJoints: effectiveJoints,
     mainAngle: metric,
     hipAngle,
@@ -2889,8 +3668,8 @@ function analyzeBicycleCrunch(lm, state, th) {
   }
 
   const temporal = updateTemporalPosture(state, rawCorrect, rawWarning, rawErrorJoints, 2);
-  const isLeftCross = leftElbowRightKnee <= th.touchRatio && leftElbowRightKnee < rightElbowLeftKnee;
-  const isRightCross = rightElbowLeftKnee <= th.touchRatio && rightElbowLeftKnee < leftElbowRightKnee;
+  const isLeftCross = leftElbowRightKnee <= th.touchRatio && leftElbowRightKnee < rightElbowLeftKnee - 0.06;
+  const isRightCross = rightElbowLeftKnee <= th.touchRatio && rightElbowLeftKnee < leftElbowRightKnee - 0.06;
   const isNeutral = minCrossDist > (th.neutralRatio || 0.82);
 
   return runAlternatingCycle({
@@ -2942,8 +3721,15 @@ function analyzeMountainClimber(lm, state, th) {
     }
   }
 
-  const temporal = updateTemporalPosture(state, rawCorrect, rawWarning, rawErrorJoints, 2);
   const driveThresh = 1.15 - (th.driveRatio || 0.45);
+  if (rawCorrect && distL < driveThresh + 0.04 && distR < driveThresh + 0.04) {
+    rawWarning = 'warn_complete_movement';
+    rawScore -= 20;
+    rawCorrect = false;
+    rawErrorJoints = [LM.LEFT_KNEE, LM.RIGHT_KNEE];
+  }
+
+  const temporal = updateTemporalPosture(state, rawCorrect, rawWarning, rawErrorJoints, 2);
   const leftActive = distL < driveThresh && distR > driveThresh + 0.12;
   const rightActive = distR < driveThresh && distL > driveThresh + 0.12;
   const isNeutral = distL > driveThresh + 0.15 && distR > driveThresh + 0.15;
@@ -3033,6 +3819,11 @@ function analyzeJumpingJack(lm, state, th) {
     rawScore -= 24;
     rawCorrect = false;
     rawErrorJoints = [LM.LEFT_ANKLE, LM.RIGHT_ANKLE, LM.LEFT_KNEE, LM.RIGHT_KNEE];
+  } else if (legSpreadRatio >= (th.minLegSpreadRatio || 1.35) && avgElev < (th.enterMove || 58)) {
+    rawWarning = 'warn_raise_arms_higher';
+    rawScore -= 24;
+    rawCorrect = false;
+    rawErrorJoints = [LM.LEFT_WRIST, LM.RIGHT_WRIST, LM.LEFT_ANKLE, LM.RIGHT_ANKLE];
   } else if (avgElev <= (th.return || 48) && legSpreadRatio > (th.maxStartLegSpreadRatio || 1.25) && (state.stage === 'CONCENTRIC_PHASE' || state.stage === 'PEAK_ROM')) {
     rawWarning = 'warn_complete_movement';
     rawScore -= 18;
@@ -3051,8 +3842,12 @@ function analyzeJumpingJack(lm, state, th) {
   }
 
   const temporal = updateTemporalPosture(state, rawCorrect, rawWarning, rawErrorJoints, 2);
+  const jackMetric =
+    legSpreadRatio >= (th.minLegSpreadRatio || 1.35) && avgElev < (th.enterMove || 58)
+      ? Math.max(avgElev, (th.enterMove || 58) + 14)
+      : avgElev;
   const sm = runRepStateMachine({
-    angle: avgElev,
+    angle: jackMetric,
     direction: 'increasing',
     startThreshold: th.start,
     enterMoveThreshold: th.enterMove,
@@ -3145,6 +3940,35 @@ function analyzeBurpee(lm, state, th) {
   const kneeAngle = calculateAngle(leg.hip, leg.knee, leg.ankle);
   const handsNearOrBelowHips = arm.wrist.y >= leg.hip.y - 0.04;
 
+  const isCrouchNoPlankFrame =
+    trunkVert < (th.enterMove || 38) &&
+    kneeAngle < 120 &&
+    arm.wrist.y >= leg.knee.y - 0.10;
+  let crouchFramesNoPlank = state.crouchFramesNoPlank || 0;
+  let maxTrunkSinceCrouch = state.maxTrunkSinceCrouch || 0;
+  if (isCrouchNoPlankFrame) {
+    crouchFramesNoPlank += 1;
+    maxTrunkSinceCrouch = Math.max(maxTrunkSinceCrouch, trunkVert);
+  } else if (crouchFramesNoPlank > 0) {
+    maxTrunkSinceCrouch = Math.max(maxTrunkSinceCrouch, trunkVert);
+  }
+
+  const abortedCrouchWithoutPlank =
+    !isCrouchNoPlankFrame &&
+    crouchFramesNoPlank >= 2 &&
+    kneeAngle >= 145 &&
+    trunkVert <= (th.return || 28) &&
+    maxTrunkSinceCrouch < (th.enterMove || 38) + 8;
+
+  if (trunkVert >= (th.enterMove || 38)) {
+    // Entering genuine plank clears pre-plank crouch tracking
+    crouchFramesNoPlank = 0;
+    maxTrunkSinceCrouch = 0;
+  } else if (abortedCrouchWithoutPlank) {
+    crouchFramesNoPlank = 0;
+    maxTrunkSinceCrouch = 0;
+  }
+
   let rawScore = 94;
   let rawWarning = '';
   let rawCorrect = true;
@@ -3160,6 +3984,11 @@ function analyzeBurpee(lm, state, th) {
     rawScore -= 22;
     rawCorrect = false;
     rawErrorJoints = [leg.hipIdx, leg.kneeIdx, leg.shoulderIdx];
+  } else if (abortedCrouchWithoutPlank) {
+    rawWarning = 'warn_full_rom';
+    rawScore -= 20;
+    rawCorrect = false;
+    rawErrorJoints = [leg.hipIdx, leg.kneeIdx, leg.ankleIdx];
   }
 
   const temporal = updateTemporalPosture(state, rawCorrect, rawWarning, rawErrorJoints, 2);
@@ -3186,14 +4015,30 @@ function analyzeBurpee(lm, state, th) {
       postureWindow: temporal.postureWindow,
       violationStreaks: temporal.violationStreaks,
       anyErrorStreak: temporal.anyErrorStreak,
+      crouchFramesNoPlank,
+      maxTrunkSinceCrouch,
     },
   });
 
-  return buildResult(sm, temporal, trunkVert, 180 - trunkVert, rawScore, temporal.confirmedCorrect ? 'green' : 'red', { main: trunkVert, hip: 180 - trunkVert });
+  if (abortedCrouchWithoutPlank && !sm.repCompleted) {
+    sm.repCompleted = true;
+    sm.repValid = false;
+    sm.repOutcome = 'INCORRECT';
+    sm.phaseOut = 'INVALID_REP';
+    sm.repErrors = ['warn_full_rom'];
+    sm.overrideWarning = 'warn_full_rom';
+    sm.overrideErrorJoints = [leg.hipIdx, leg.kneeIdx, leg.ankleIdx];
+    sm.newState.lastRepTime = typeof state._nowMs === 'number' ? state._nowMs : (performance.now ? performance.now() : Date.now());
+  }
+
+  return buildResult(sm, temporal, trunkVert, 180 - trunkVert, rawScore, temporal.confirmedCorrect && !abortedCrouchWithoutPlank ? 'green' : 'red', { main: trunkVert, hip: 180 - trunkVert });
 }
 
 function buildResult(sm, temporal, mainAngle, hipAngle, rawScore, statusLevel, angles) {
-  const finalWarning = sm.overrideWarning || temporal.confirmedWarningKey || 'correct_form';
+  const finalWarning =
+    sm.overrideWarning ||
+    temporal.confirmedWarningKey ||
+    (sm.repCompleted && !sm.repValid ? sm.repErrors?.[0] || 'warn_full_rom' : 'correct_form');
   const finalCorrect = sm.repCompleted ? sm.repValid : temporal.confirmedCorrect;
   const finalErrorJoints = sm.overrideErrorJoints || temporal.confirmedErrorJoints;
   const finalLevel = sm.repCompleted && !sm.repValid ? 'red' : statusLevel;

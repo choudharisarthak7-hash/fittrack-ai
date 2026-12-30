@@ -227,3 +227,30 @@ class WearableSyncLog(Base):
     response_json = Column(JSON, nullable=False, default=dict)
     synced_at = Column(String(64), nullable=False)
     created_at = Column(DateTime, default=_utcnow_naive)
+
+
+class BleGattTransferLog(Base):
+    """Privacy-safe audit log for chunked Android -> Windows BLE GATT transfers (no raw payloads or tokens)."""
+
+    __tablename__ = "ble_gatt_transfer_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    connection_id = Column(Integer, ForeignKey("wearable_account_links.id", ondelete="SET NULL"), nullable=True)
+    client_address_masked = Column(String(48), nullable=True)
+    device_label = Column(String(160), nullable=True)
+    transfer_id = Column(Integer, nullable=False, default=0)
+    idempotency_key = Column(String(128), nullable=True, index=True)
+    msg_type = Column(String(32), nullable=True)
+    status = Column(String(32), nullable=False, index=True)  # completed | partial | error | timeout | unauthorized
+    total_chunks = Column(Integer, nullable=False, default=0)
+    received_chunks = Column(Integer, nullable=False, default=0)
+    duplicate_chunks = Column(Integer, nullable=False, default=0)
+    payload_bytes = Column(Integer, nullable=False, default=0)
+    accepted_count = Column(Integer, nullable=False, default=0)
+    duplicate_count = Column(Integer, nullable=False, default=0)
+    rejected_count = Column(Integer, nullable=False, default=0)
+    error_code = Column(String(48), nullable=False, default="OK")
+    error_summary = Column(Text, nullable=True)
+    duration_ms = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=_utcnow_naive, index=True)

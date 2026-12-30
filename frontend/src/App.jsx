@@ -7,6 +7,7 @@ import { WearableProviderWrapper } from './context/WearableContext';
 import { LanguageProvider } from './utils/i18n';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
+import { FuturisticBackground } from './components/FuturisticBackground';
 
 import { Login } from './pages/Login';
 import { Register } from './pages/Register';
@@ -25,6 +26,7 @@ import { RepReplayPage } from './pages/RepReplayPage';
 import { Smartwatches } from './pages/Smartwatches';
 import { BleDiagnostic } from './pages/BleDiagnostic';
 import { WatchCompanion } from './pages/WatchCompanion';
+import { DigitalTwin } from './pages/DigitalTwin';
 import { Profile } from './pages/Profile';
 import { Settings } from './pages/Settings';
 import { Reminders } from './pages/Reminders';
@@ -91,7 +93,7 @@ const Layout = ({ children }) => {
   }
 
   return (
-    <div className="ft-app-shell min-h-screen bg-ft-bg text-ft-text flex flex-col transition-colors">
+    <div className="ft-app-shell relative z-10 min-h-screen bg-ft-bg dark:bg-transparent text-ft-text flex flex-col transition-colors">
       <Navbar
         mobileMenuOpen={mobileMenuOpen}
         onToggleMobileMenu={() => setMobileMenuOpen((v) => !v)}
@@ -121,7 +123,8 @@ export default function App() {
           <BrowserRouter>
             <WearableProviderWrapper>
               <AlarmProvider>
-                <div className="ft-app-shell min-h-screen bg-ft-bg text-ft-text">
+                <FuturisticBackground />
+                <div className="ft-app-shell relative z-10 min-h-screen bg-ft-bg dark:bg-transparent text-ft-text">
                   <Routes>
                     {/* Public Landing / AI Introduction & Auth Routes */}
                     <Route path="/" element={<Navigate to="/welcome" replace />} />
@@ -152,6 +155,7 @@ export default function App() {
                               <Route path="/rep-replay/:workoutId" element={<RepReplayPage />} />
                               <Route path="/smartwatches" element={<Smartwatches />} />
                               <Route path="/ble-diagnostic" element={<BleDiagnostic />} />
+                              <Route path="/digital-twin" element={<DigitalTwin />} />
                               <Route path="/profile" element={<Profile />} />
                               <Route path="/settings" element={<Settings />} />
                               <Route path="*" element={<Navigate to="/dashboard" replace />} />

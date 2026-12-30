@@ -12,6 +12,7 @@ import {
   Heart,
   Info,
   ShoppingBasket,
+  ShoppingCart,
   ScanLine,
   Calculator,
 } from 'lucide-react';
@@ -20,6 +21,7 @@ import { MealCard } from '../components/diet/MealCard';
 import { FoodDetailModal } from '../components/diet/FoodDetailModal';
 import { ReplaceMealModal } from '../components/diet/ReplaceMealModal';
 import { WeeklyPlannerTab } from '../components/diet/WeeklyPlannerTab';
+import { GroceryListTab } from '../components/diet/GroceryListTab';
 import { NutritionAnalyticsTab } from '../components/diet/NutritionAnalyticsTab';
 import { FoodExplorerTab } from '../components/diet/FoodExplorerTab';
 import { AINutritionAssistant } from '../components/diet/AINutritionAssistant';
@@ -99,7 +101,14 @@ export const Diet = () => {
       await axios.post('/api/progress/water', { amount_ml: amountMl });
       await refreshUser();
       bumpRefresh();
-    }, `Logged +${amountMl} ml water!`);
+    }, amountMl >= 0 ? `Logged +${amountMl} ml water!` : `Removed ${Math.abs(amountMl)} ml water.`);
+
+  const handleUpdateWaterTarget = (newTarget) =>
+    runAction(async () => {
+      await axios.put('/api/progress/water/target', { water_target: newTarget });
+      await refreshUser();
+      bumpRefresh();
+    }, `Daily water target updated to ${newTarget} ml!`);
 
   const handleToggleComplete = (plannedMealId) =>
     runAction(async () => {
@@ -163,6 +172,7 @@ export const Diet = () => {
     { id: 'today', label: "Today's Plan", icon: Utensils },
     { id: 'basket', label: 'Basket Planner', icon: ShoppingBasket },
     { id: 'weekly', label: 'Weekly Planner', icon: Calendar },
+    { id: 'grocery', label: 'Grocery List', icon: ShoppingCart },
     { id: 'analytics', label: 'Analytics', icon: TrendingUp },
     { id: 'explorer', label: 'Food Explorer', icon: Search },
     { id: 'assistant', label: 'AI Nutritionist', icon: Bot },
@@ -225,6 +235,7 @@ export const Diet = () => {
         dashboard={dashboard}
         onSavePreferences={handleSavePreferences}
         onAddWater={handleAddWater}
+        onUpdateWaterTarget={handleUpdateWaterTarget}
       />
 
       {/* Synchronize Goal Prompt if workout goal changed without syncing diet */}
@@ -310,6 +321,38 @@ export const Diet = () => {
             </div>
           </div>
 
+          {dashboard.planned_totals && (
+            <div className="glass-card rounded-2xl p-4 border border-slate-800/90 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-4">
+                <span className="font-extrabold uppercase tracking-wider text-[10px] text-teal-400">
+                  Daily Nutrition Summary (Est.)
+                </span>
+                <span>
+                  Eaten / Planned / Target:{' '}
+                  <strong className="text-white">{dashboard.consumed?.calories ?? 0}</strong>
+                  {' / '}
+                  <strong className="text-teal-300">{dashboard.planned_totals.calories}</strong>
+                  {' / '}
+                  <span className="text-slate-400">{dashboard.targets?.daily_calories} kcal</span>
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-[11px] font-bold">
+                <span className="text-emerald-400">
+                  P: {dashboard.consumed?.protein_g ?? 0} / {dashboard.planned_totals.protein_g}g
+                </span>
+                <span className="text-sky-400">
+                  C: {dashboard.consumed?.carbs_g ?? 0} / {dashboard.planned_totals.carbs_g}g
+                </span>
+                <span className="text-purple-400">
+                  F: {dashboard.consumed?.fats_g ?? 0} / {dashboard.planned_totals.fats_g}g
+                </span>
+                <span className="text-amber-300">
+                  Fiber: {dashboard.consumed?.fiber_g ?? 0} / {dashboard.planned_totals.fiber_g}g
+                </span>
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
             {todayMeals
               .filter((meal) => {
@@ -375,6 +418,13 @@ export const Diet = () => {
         />
       )}
 
+      {activeTab === 'grocery' && (
+        <GroceryListTab
+          initialWeekStart={dashboard.week_start_date}
+          refreshSignal={refreshSignal}
+        />
+      )}
+
       {activeTab === 'analytics' && (
         <NutritionAnalyticsTab
           refreshSignal={refreshSignal}
@@ -393,11 +443,14 @@ export const Diet = () => {
           onViewRecipe={setDetailFood}
           onToggleFavorite={handleToggleFavorite}
           onLogCustomFood={handleLogCustomFood}
+          onOpenGrocery={() => setActiveTab('grocery')}
+          refreshSignal={refreshSignal}
         />
       )}
 
       {activeTab === 'assistant' && (
         <AINutritionAssistant
+          dashboard={dashboard}
           onViewRecipe={setDetailFood}
           onLogCustomFood={handleLogCustomFood}
         />

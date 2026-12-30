@@ -964,10 +964,11 @@ def log_water(data: WaterLogCreate, db: Session = Depends(get_db), current_user:
         .filter(WaterLog.user_id == current_user.id, WaterLog.date == today_str)
         .all()
     )
-    current_sum = sum(int(w.amount_ml or 0) for w in today_logs)
-    if data.amount_ml != 0:
-        db.add(WaterLog(user_id=current_user.id, date=today_str, amount_ml=data.amount_ml))
-    new_total = max(0, current_sum + data.amount_ml)
+    current_sum = max(0, sum(int(w.amount_ml or 0) for w in today_logs))
+    effective_delta = max(-current_sum, data.amount_ml) if data.amount_ml < 0 else data.amount_ml
+    if effective_delta != 0:
+        db.add(WaterLog(user_id=current_user.id, date=today_str, amount_ml=effective_delta))
+    new_total = max(0, current_sum + effective_delta)
     current_user.water_ml = new_total
 
     dl = db.query(DailyLog).filter(DailyLog.user_id == current_user.id, DailyLog.date == today_str).first()

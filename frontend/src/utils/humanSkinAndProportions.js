@@ -2,6 +2,21 @@ import * as THREE from 'three';
 
 const SKIN_PRESET_BASE = { r: 215, g: 145, b: 110 };
 
+const SOURCE_IMAGE_IDS = new WeakMap();
+let nextImageId = 1;
+const GLOBAL_CUSTOM_TEXTURE_CACHE = new Map();
+const MAX_GLOBAL_TEX_CACHE = 10;
+
+function getSourceImageCacheId(img) {
+  if (!img || typeof img !== 'object') return 'unknown';
+  let id = SOURCE_IMAGE_IDS.get(img);
+  if (!id) {
+    id = nextImageId++;
+    SOURCE_IMAGE_IDS.set(img, id);
+  }
+  return `${id}_${img.naturalWidth || img.width || 0}x${img.naturalHeight || img.height || 0}`;
+}
+
 function hexToRgb(hex) {
   const clean = String(hex || '#eab696').replace('#', '').trim();
   const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
@@ -132,16 +147,17 @@ export function configureHumanMaterials(root, skinTone, outfitColor, cacheRef) {
 
   root.traverse((obj) => {
     if (!obj.isMesh || !obj.material) return;
-    obj.castShadow = true;
+    obj.castShadow = false;
     obj.receiveShadow = true;
 
-    // Clone material once per instance so skin/outfit tweaks never mutate shared GLTF caches
-    if (!obj.userData.__ftClonedMaterial) {
-      obj.material = Array.isArray(obj.material)
-        ? obj.material.map((m) => m.clone())
-        : obj.material.clone();
-      obj.userData.__ftClonedMaterial = true;
+    // Isolate cloned mesh material once per character clone so multi-box / multi-viewer instances stay independent
+    if (!obj.userData.__isolatedMat && typeof obj.material.clone === 'function') {
+      const clonedMat = obj.material.clone();
+      clonedMat.userData = { ...(obj.material.userData || {}), __isClonedMaterial: true };
+      obj.material = clonedMat;
+      obj.userData.__isolatedMat = true;
     }
+
     const mat = obj.material;
     mat.metalness = 0.0;
     mat.roughness = 0.82;
@@ -155,16 +171,28 @@ export function configureHumanMaterials(root, skinTone, outfitColor, cacheRef) {
 
     const origImg = mat.userData.__origImage;
     if (origImg) {
-      const cacheKey = `${skinTone || ''}|${outfitColor || ''}`;
+      const cacheKey = `${getSourceImageCacheId(origImg)}|${skinTone || ''}|${outfitColor || ''}`;
       if (mat.userData.__lastCacheKey !== cacheKey) {
-        if (cacheRef?.current?.[cacheKey]) {
-          mat.map = cacheRef.current[cacheKey];
-        } else {
-          const customTex = createCustomizedAtlasTexture(origImg, skinTone, outfitColor);
+        let customTex = cacheRef?.current?.[cacheKey] || GLOBAL_CUSTOM_TEXTURE_CACHE.get(cacheKey);
+        if (!customTex) {
+          customTex = createCustomizedAtlasTexture(origImg, skinTone, outfitColor);
           if (customTex) {
-            if (cacheRef?.current) cacheRef.current[cacheKey] = customTex;
-            mat.map = customTex;
+            if (GLOBAL_CUSTOM_TEXTURE_CACHE.size >= MAX_GLOBAL_TEX_CACHE) {
+              const oldestKey = GLOBAL_CUSTOM_TEXTURE_CACHE.keys().next().value;
+              const oldestTex = GLOBAL_CUSTOM_TEXTURE_CACHE.get(oldestKey);
+              GLOBAL_CUSTOM_TEXTURE_CACHE.delete(oldestKey);
+              try {
+                oldestTex?.dispose?.();
+              } catch {
+                // ignore disposal error
+              }
+            }
+            GLOBAL_CUSTOM_TEXTURE_CACHE.set(cacheKey, customTex);
           }
+        }
+        if (customTex) {
+          if (cacheRef?.current) cacheRef.current[cacheKey] = customTex;
+          mat.map = customTex;
         }
         mat.userData.__lastCacheKey = cacheKey;
         mat.needsUpdate = true;
@@ -177,10 +205,10 @@ export function configureHumanMaterials(root, skinTone, outfitColor, cacheRef) {
  * Applies anatomical body preset proportions (Lean / Athletic / Muscular) across skeleton bones,
  * keeping Y bone length intact and inversely compensating Head/Hand/Foot scales so extremities never stretch.
  */
-export function applyBodyPresetToBones(bones, bodyPreset = 'athletic') {
+export function applyBodyPresetToBones(bones, bodyPreset = 'athletic', customScale = null) {
   if (!bones) return;
 
-  const preset =
+  const basePreset =
     bodyPreset === 'lean'
       ? {
           torsoW: 0.91,
@@ -210,6 +238,25 @@ export function applyBodyPresetToBones(bones, bodyPreset = 'athletic') {
           thighW: 1.02,
           calfW: 1.01,
         };
+
+  // Blend in optional user-provided proportions conservatively so anatomy never distorts
+  const blend = (baseVal, scaleVal, min = 0.84, max = 1.24) => {
+    if (typeof scaleVal !== 'number' || !Number.isFinite(scaleVal)) return baseVal;
+    const blended = baseVal * (0.45 + 0.55 * scaleVal);
+    return Math.max(min, Math.min(max, blended));
+  };
+
+  const preset = customScale
+    ? {
+        torsoW: blend(basePreset.torsoW, customScale.waist_scale),
+        torsoD: blend(basePreset.torsoD, customScale.waist_scale),
+        chestW: blend(basePreset.chestW, customScale.chest_scale),
+        chestD: blend(basePreset.chestD, customScale.chest_scale),
+        armW: blend(basePreset.armW, customScale.arm_scale),
+        thighW: blend(basePreset.thighW, customScale.thigh_scale),
+        calfW: blend(basePreset.calfW, customScale.calf_scale),
+      }
+    : basePreset;
 
   const setXZ = (name, w, d = w) => {
     const b = bones[name];

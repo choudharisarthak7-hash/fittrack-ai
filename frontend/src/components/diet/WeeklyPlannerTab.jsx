@@ -153,12 +153,13 @@ export const WeeklyPlannerTab = ({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <h3 className="text-base font-extrabold text-white">
-              {activeDay.day_of_week} ({activeDay.date}) — {activeDay.total_calories} kcal Planned
+              {activeDay.day_of_week} ({activeDay.date}) — {activeDay.total_calories} / {weekData.daily_calorie_target} kcal Planned
             </h3>
-            <div className="text-xs text-slate-400 flex gap-3">
+            <div className="text-xs text-slate-400 flex flex-wrap gap-3">
               <span>Protein: <strong className="text-emerald-400">{activeDay.total_protein_g}g</strong></span>
               <span>Carbs: <strong className="text-cyan-400">{activeDay.total_carbs_g}g</strong></span>
               <span>Fats: <strong className="text-purple-400">{activeDay.total_fats_g}g</strong></span>
+              <span>Fiber: <strong className="text-amber-300">{activeDay.total_fiber_g || 0}g</strong></span>
             </div>
           </div>
 

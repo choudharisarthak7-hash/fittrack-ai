@@ -20,6 +20,8 @@ export const FoodExplorerTab = ({
   onViewRecipe,
   onToggleFavorite,
   onLogCustomFood,
+  onOpenGrocery,
+  refreshSignal,
 }) => {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('All');
@@ -32,7 +34,6 @@ export const FoodExplorerTab = ({
   const [loading, setLoading] = useState(true);
 
   const [grocery, setGrocery] = useState(null);
-  const [checkedGrocery, setCheckedGrocery] = useState({});
 
   const [reminderForm, setReminderForm] = useState({ title: 'Healthy Lunch Reminder', scheduled_time: '13:00', meal_slot: 'Lunch' });
   const [reminderSaved, setReminderSaved] = useState('');
@@ -61,11 +62,29 @@ export const FoodExplorerTab = ({
   useEffect(() => {
     const t = setTimeout(fetchFoods, 150);
     return () => clearTimeout(t);
-  }, [query, category, dietType, cuisine, highProtein, favoritesOnly]);
+  }, [query, category, dietType, cuisine, highProtein, favoritesOnly, refreshSignal]);
 
   useEffect(() => {
     axios.get('/api/diet/grocery-list').then((res) => setGrocery(res.data)).catch(console.error);
-  }, []);
+  }, [refreshSignal]);
+
+  const handleToggleGroceryQuick = async (item) => {
+    if (!grocery) return;
+    const nextVal = !item.is_purchased;
+    setGrocery((prev) => ({
+      ...prev,
+      purchased_count: nextVal ? (prev.purchased_count || 0) + 1 : Math.max(0, (prev.purchased_count || 0) - 1),
+      items: (prev.items || []).map((x) =>
+        x.ingredient_key === item.ingredient_key ? { ...x, is_purchased: nextVal } : x
+      ),
+    }));
+    await axios.post('/api/diet/grocery-list/toggle', {
+      week_start_date: grocery.week_start_date,
+      ingredient_key: item.ingredient_key,
+      category: item.category,
+      is_purchased: nextVal,
+    }).catch(() => {});
+  };
 
   const handleCreateMealReminder = async (e) => {
     e.preventDefault();
@@ -109,7 +128,7 @@ export const FoodExplorerTab = ({
             onChange={(e) => setCuisine(e.target.value)}
             className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white font-semibold"
           >
-            {['All', 'Maharashtrian', 'Indian', 'Global'].map((c) => (
+            {['All', 'Indian', 'Maharashtrian', 'North Indian', 'South Indian', 'Global'].map((c) => (
               <option key={c} value={c}>Cuisine: {c}</option>
             ))}
           </select>
@@ -231,19 +250,30 @@ export const FoodExplorerTab = ({
               <ShoppingCart className="w-5 h-5 text-emerald-400" />
               <span>Smart Weekly Grocery List</span>
             </h3>
-            {grocery && (
-              <span className="text-xs font-bold text-amber-300 bg-amber-950/50 border border-amber-800/50 px-3 py-1 rounded-full">
-                {grocery.total_items} items • Est. ₹{grocery.estimated_weekly_cost_inr}/week
-              </span>
-            )}
+            <div className="flex items-center gap-2">
+              {grocery && (
+                <span className="text-xs font-bold text-amber-300 bg-amber-950/50 border border-amber-800/50 px-3 py-1 rounded-full">
+                  {grocery.purchased_count || 0}/{grocery.total_items} bought • Est. ₹{grocery.estimated_weekly_cost_inr}/week
+                </span>
+              )}
+              {onOpenGrocery && (
+                <button
+                  type="button"
+                  onClick={onOpenGrocery}
+                  className="text-xs font-extrabold text-cyan-300 hover:text-cyan-200 underline"
+                >
+                  Open Full Categorized List
+                </button>
+              )}
+            </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
             {(grocery?.items || []).map((item) => {
-              const checked = !!checkedGrocery[item.ingredient];
+              const checked = !!item.is_purchased;
               return (
                 <button
-                  key={item.ingredient}
-                  onClick={() => setCheckedGrocery((p) => ({ ...p, [item.ingredient]: !checked }))}
+                  key={item.ingredient_key || item.ingredient}
+                  onClick={() => handleToggleGroceryQuick(item)}
                   className={`flex items-center justify-between px-3 py-2 rounded-xl border text-left text-xs transition ${
                     checked
                       ? 'bg-emerald-950/30 border-emerald-800/60 text-slate-400 line-through'
@@ -284,7 +314,7 @@ export const FoodExplorerTab = ({
                 onChange={(e) => setReminderForm({ ...reminderForm, meal_slot: e.target.value })}
                 className="bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-white"
               >
-                {['Breakfast', 'Lunch', 'Pre-Workout', 'Snack', 'Dinner'].map((s) => (
+                {['Breakfast', 'Lunch', 'Pre-Workout', 'Snacks', 'Dinner'].map((s) => (
                   <option key={s} value={s}>{s}</option>
                 ))}
               </select>

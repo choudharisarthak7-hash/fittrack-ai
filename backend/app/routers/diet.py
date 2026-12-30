@@ -16,6 +16,7 @@ from app.models.diet import (
     FavoriteMeal,
     WaterLog,
     WeightLog,
+    GroceryCheckItem,
 )
 from app.models.reminder import WorkoutReminder
 from app.schemas.diet import (
@@ -28,6 +29,8 @@ from app.schemas.diet import (
     WeightLogCreate,
     QuickMealReminderCreate,
     AdminFoodUpsert,
+    GroceryToggleRequest,
+    GroceryBulkClearRequest,
 )
 from app.core.deps import get_current_user, require_admin
 from app.services.diet_engine import (
@@ -40,6 +43,7 @@ from app.services.diet_engine import (
     serialize_planned_meal,
     generate_weekly_plan_for_user,
     find_replacement_candidates,
+    build_weekly_grocery_list,
     answer_nutrition_assistant,
     _food_allowed_for_user,
 )
@@ -116,7 +120,20 @@ def get_diet_dashboard(
         .filter(WaterLog.user_id == current_user.id, WaterLog.date == target_date)
         .all()
     )
-    water_today_ml = sum(w.amount_ml for w in daily_water_logs) if daily_water_logs else (current_user.water_ml or 0)
+    has_any_water_logs = db.query(WaterLog.id).filter(WaterLog.user_id == current_user.id).first() is not None
+    water_today_ml = (
+        max(0, sum(w.amount_ml for w in daily_water_logs))
+        if (daily_water_logs or has_any_water_logs)
+        else (current_user.water_ml or 0)
+    )
+
+    planned_totals = {
+        "calories": round(sum(m["calories"] for m in today_planned)),
+        "protein_g": round(sum(m["protein_g"] for m in today_planned), 1),
+        "carbs_g": round(sum(m["carbs_g"] for m in today_planned), 1),
+        "fats_g": round(sum(m["fats_g"] for m in today_planned), 1),
+        "fiber_g": round(sum(m["fiber_g"] for m in today_planned), 1),
+    }
 
     # Recent distinct consumed meals
     recent_logs = (
@@ -157,6 +174,7 @@ def get_diet_dashboard(
         "plan_goal_mismatch": bool(plan and plan.fitness_goal != targets["goal"]),
         "plan_goal": plan.fitness_goal if plan else targets["goal"],
         "targets": targets,
+        "planned_totals": planned_totals,
         "consumed": {
             "calories": consumed_kcal,
             "remaining_calories": max(0, targets["daily_calories"] - consumed_kcal),
@@ -290,6 +308,7 @@ def get_weekly_plan(
         total_p = round(sum(m["protein_g"] for m in day_meals), 1)
         total_c = round(sum(m["carbs_g"] for m in day_meals), 1)
         total_f = round(sum(m["fats_g"] for m in day_meals), 1)
+        total_fib = round(sum(m["fiber_g"] for m in day_meals), 1)
         eaten_count = sum(1 for m in day_meals if m["status"] == "eaten")
 
         days.append(
@@ -302,6 +321,7 @@ def get_weekly_plan(
                 "total_protein_g": total_p,
                 "total_carbs_g": total_c,
                 "total_fats_g": total_f,
+                "total_fiber_g": total_fib,
                 "eaten_count": eaten_count,
                 "meal_count": len(day_meals),
                 "completion_pct": round((eaten_count / len(day_meals)) * 100) if day_meals else 0,
@@ -309,6 +329,7 @@ def get_weekly_plan(
             }
         )
 
+    targets = compute_nutrition_targets(current_user)
     return {
         "week_start_date": monday_str,
         "prev_week_start": (monday_dt - timedelta(days=7)).strftime("%Y-%m-%d"),
@@ -317,6 +338,7 @@ def get_weekly_plan(
         "protein_target_g": plan.protein_target_g,
         "carbs_target_g": plan.carbs_target_g,
         "fats_target_g": plan.fats_target_g,
+        "fiber_target_g": targets["fiber_g"],
         "strategy_summary": plan.strategy_summary,
         "days": days,
     }
@@ -447,6 +469,7 @@ def update_meal_portion(
 @router.get("/meals/{planned_meal_id}/alternatives")
 def get_meal_alternatives(
     planned_meal_id: int,
+    q: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -458,7 +481,7 @@ def get_meal_alternatives(
     if not pm:
         raise HTTPException(status_code=404, detail="Planned meal not found")
 
-    orig_food, candidates = find_replacement_candidates(db, current_user, pm)
+    orig_food, candidates = find_replacement_candidates(db, current_user, pm, limit=10, q=q)
     return {
         "planned_meal_id": pm.id,
         "meal_slot": pm.meal_slot,
@@ -578,15 +601,25 @@ def search_foods(
     for f in foods:
         if ql and ql not in f.name.lower() and ql not in (f.cuisine or "").lower() and not any(ql in ing.lower() for ing in (f.ingredients or [])):
             continue
-        if category and category != "All" and f.category.lower() != category.lower() and category not in (f.meal_slot_tags or []):
-            continue
+        if category and category != "All":
+            cat_l = category.lower()
+            tags_l = [t.lower() for t in (f.meal_slot_tags or [])]
+            snack_ok = cat_l in ("snack", "snacks") and (f.category.lower() == "snack" or "snacks" in tags_l)
+            if not snack_ok and f.category.lower() != cat_l and cat_l not in tags_l:
+                continue
         if diet_type and diet_type != "All":
             if diet_type.lower() == "veg" and f.diet_type.lower() not in ("veg", "vegan"):
                 continue
             elif diet_type.lower() != "veg" and f.diet_type.lower() != diet_type.lower():
                 continue
-        if cuisine and cuisine != "All" and (f.cuisine or "").lower() != cuisine.lower():
-            continue
+        if cuisine and cuisine != "All":
+            fc = (f.cuisine or "").lower()
+            cl = cuisine.lower()
+            if cl == "indian":
+                if fc not in ("indian", "maharashtrian", "north indian", "south indian"):
+                    continue
+            elif fc != cl:
+                continue
         if high_protein and float(f.protein_g) < 18.0:
             continue
         if favorites_only and f.id not in fav_ids:
@@ -717,6 +750,7 @@ def get_nutrition_analytics(
             "protein_g": 0.0,
             "carbs_g": 0.0,
             "fats_g": 0.0,
+            "fiber_g": 0.0,
             "water_ml": 0,
             "consistency_pct": 0,
             "planned_total": 0,
@@ -730,10 +764,11 @@ def get_nutrition_analytics(
             row["protein_g"] = round(row["protein_g"] + l.protein_g, 1)
             row["carbs_g"] = round(row["carbs_g"] + l.carbs_g, 1)
             row["fats_g"] = round(row["fats_g"] + l.fats_g, 1)
+            row["fiber_g"] = round(row["fiber_g"] + (l.fiber_g or 0.0), 1)
 
     for w in water_logs:
         if w.date in by_date:
-            by_date[w.date]["water_ml"] += w.amount_ml
+            by_date[w.date]["water_ml"] = max(0, by_date[w.date]["water_ml"] + w.amount_ml)
 
     for dl in daily_logs:
         if dl.date in by_date:
@@ -748,13 +783,22 @@ def get_nutrition_analytics(
                 by_date[pm.date]["planned_eaten"] += 1
 
     today_str = today_local_str()
+    has_any_water = db.query(WaterLog.id).filter(WaterLog.user_id == current_user.id).first() is not None
     if today_str in by_date:
         by_date[today_str]["calories_burned"] = max(by_date[today_str]["calories_burned"], current_user.calories_burned or 0)
-        if by_date[today_str]["water_ml"] == 0:
+        if by_date[today_str]["water_ml"] == 0 and not has_any_water:
             by_date[today_str]["water_ml"] = current_user.water_ml or 0
 
+    targets = compute_nutrition_targets(current_user)
+    water_target = current_user.water_target or targets["water_target_ml"]
     for d, row in by_date.items():
         row["calorie_balance"] = row["calories_consumed"] - row["calories_burned"]
+        row["calorie_target"] = targets["daily_calories"]
+        row["protein_target_g"] = targets["protein_g"]
+        row["carbs_target_g"] = targets["carbs_g"]
+        row["fats_target_g"] = targets["fats_g"]
+        row["fiber_target_g"] = targets["fiber_g"]
+        row["water_target_ml"] = water_target
         if row["planned_total"] > 0:
             row["consistency_pct"] = round((row["planned_eaten"] / row["planned_total"]) * 100)
 
@@ -765,9 +809,24 @@ def get_nutrition_analytics(
     if not weight_series:
         weight_series = [{"date": today_str, "label": today_str[5:], "weight_kg": round(current_user.weight, 1)}]
 
+    series_vals = list(by_date.values())
+    active_days = [r for r in series_vals if r["calories_consumed"] > 0]
+    denom = max(1, len(active_days))
+    summary = {
+        "logged_days": len(active_days),
+        "avg_calories": round(sum(r["calories_consumed"] for r in active_days) / denom) if active_days else 0,
+        "avg_protein_g": round(sum(r["protein_g"] for r in active_days) / denom, 1) if active_days else 0.0,
+        "avg_carbs_g": round(sum(r["carbs_g"] for r in active_days) / denom, 1) if active_days else 0.0,
+        "avg_fats_g": round(sum(r["fats_g"] for r in active_days) / denom, 1) if active_days else 0.0,
+        "avg_fiber_g": round(sum(r["fiber_g"] for r in active_days) / denom, 1) if active_days else 0.0,
+        "avg_water_ml": round(sum(r["water_ml"] for r in series_vals) / max(1, len(series_vals))),
+    }
+
     return {
         "days": days,
-        "daily_series": list(by_date.values()),
+        "targets": {**targets, "water_target_ml": water_target},
+        "summary": summary,
+        "daily_series": series_vals,
         "weight_series": weight_series,
         "meal_history": [
             {
@@ -780,6 +839,7 @@ def get_nutrition_analytics(
                 "protein_g": round(l.protein_g, 1),
                 "carbs_g": round(l.carbs_g, 1),
                 "fats_g": round(l.fats_g, 1),
+                "fiber_g": round(l.fiber_g or 0.0, 1),
                 "logged_at": l.logged_at.isoformat() if l.logged_at else None,
             }
             for l in reversed(meal_logs[-30:])
@@ -796,33 +856,71 @@ def get_grocery_list(
     monday_str = get_monday_of_week(start_date)
     plan, planned_meals = generate_weekly_plan_for_user(db, current_user, monday_str, force_regenerate=False)
     food_map = {f.id: f for f in db.query(FoodItem).all()}
+    checked_rows = (
+        db.query(GroceryCheckItem)
+        .filter(
+            GroceryCheckItem.user_id == current_user.id,
+            GroceryCheckItem.week_start_date == monday_str,
+            GroceryCheckItem.is_purchased == True,  # noqa: E712
+        )
+        .all()
+    )
+    checked_keys = {r.ingredient_key for r in checked_rows}
+    payload = build_weekly_grocery_list(planned_meals, food_map, checked_keys)
+    return {"week_start_date": monday_str, **payload}
 
-    ingredient_counts = {}
-    estimated_week_cost = 0.0
-    for pm in planned_meals:
-        food = food_map.get(pm.food_id)
-        if not food:
-            continue
-        estimated_week_cost += float(food.estimated_cost_inr) * float(pm.portion_multiplier or 1.0)
-        for ing in (food.ingredients or []):
-            key = ing.strip()
-            if not key:
-                continue
-            if key not in ingredient_counts:
-                ingredient_counts[key] = {
-                    "ingredient": key,
-                    "occurrences": 0,
-                    "category": food.cuisine or "Pantry",
-                }
-            ingredient_counts[key]["occurrences"] += 1
 
-    items = sorted(ingredient_counts.values(), key=lambda x: (-x["occurrences"], x["ingredient"]))
+@router.post("/grocery-list/toggle")
+def toggle_grocery_item(
+    data: GroceryToggleRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    monday_str = get_monday_of_week(data.week_start_date)
+    key = data.ingredient_key.strip().lower()
+    existing = (
+        db.query(GroceryCheckItem)
+        .filter(
+            GroceryCheckItem.user_id == current_user.id,
+            GroceryCheckItem.week_start_date == monday_str,
+            GroceryCheckItem.ingredient_key == key,
+        )
+        .first()
+    )
+    if existing:
+        existing.is_purchased = bool(data.is_purchased)
+        existing.category = data.category
+    else:
+        db.add(
+            GroceryCheckItem(
+                user_id=current_user.id,
+                week_start_date=monday_str,
+                ingredient_key=key,
+                category=data.category,
+                is_purchased=bool(data.is_purchased),
+            )
+        )
+    db.commit()
     return {
         "week_start_date": monday_str,
-        "total_items": len(items),
-        "estimated_weekly_cost_inr": round(estimated_week_cost),
-        "items": items,
+        "ingredient_key": key,
+        "is_purchased": bool(data.is_purchased),
     }
+
+
+@router.post("/grocery-list/clear")
+def clear_grocery_checked(
+    data: GroceryBulkClearRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    monday_str = get_monday_of_week(data.week_start_date)
+    db.query(GroceryCheckItem).filter(
+        GroceryCheckItem.user_id == current_user.id,
+        GroceryCheckItem.week_start_date == monday_str,
+    ).delete()
+    db.commit()
+    return {"status": "cleared", "week_start_date": monday_str}
 
 
 @router.post("/assistant")

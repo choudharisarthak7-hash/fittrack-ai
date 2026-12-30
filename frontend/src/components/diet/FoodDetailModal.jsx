@@ -65,11 +65,21 @@ export const FoodDetailModal = ({ food, onClose, onToggleFavorite, onLogFood }) 
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-300">
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700">
               <Flame className="w-3.5 h-3.5 text-orange-400" />
-              Portion: <strong>{food.serving_size}</strong> ({food.serving_grams}g)
+              Portion: <strong>{food.portion_details?.scaled_serving_label || `${food.serving_size} (${food.serving_grams}g)`}</strong>
             </span>
+            {food.portion_details?.cups_display && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-cyan-300 font-bold">
+                ~{food.portion_details.cups_display}
+              </span>
+            )}
+            {food.portion_details?.pieces_display && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-emerald-300 font-bold">
+                {food.portion_details.pieces_display}
+              </span>
+            )}
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700">
               <Clock className="w-3.5 h-3.5 text-cyan-400" />
               Prep: <strong>{food.prep_time_min} min</strong>
@@ -82,6 +92,17 @@ export const FoodDetailModal = ({ food, onClose, onToggleFavorite, onLogFood }) 
               Best Time: <strong>{food.best_time}</strong>
             </span>
           </div>
+
+          {food.per_100g && (
+            <div className="rounded-xl bg-slate-900/80 border border-slate-800 px-3.5 py-2 text-[11px] text-slate-300 flex flex-wrap items-center gap-3">
+              <span className="font-extrabold text-cyan-400 uppercase tracking-wider text-[10px]">Per 100g Est.:</span>
+              <span>{food.per_100g.calories} kcal</span>
+              <span>P {food.per_100g.protein_g}g</span>
+              <span>C {food.per_100g.carbs_g}g</span>
+              <span>F {food.per_100g.fats_g}g</span>
+              <span>Fiber {food.per_100g.fiber_g}g</span>
+            </div>
+          )}
 
           {food.health_benefits && (
             <div className="p-3.5 rounded-2xl bg-emerald-950/30 border border-emerald-800/50 text-xs text-emerald-200 flex items-start gap-2.5">

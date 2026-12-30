@@ -45,12 +45,14 @@ from app.core.security import decode_access_token
 from app.db.session import get_db
 from app.models.user import User
 from app.models.wearable import (
+    BleGattTransferLog,
     WearableAccountLink,
     WearableHealthRecord,
     WearableLinkToken,
     WearableSyncLog,
     WearableV1Device,
 )
+from app.services.ble_gatt_server import ble_gatt_receiver
 from app.services.bt_rfcomm_receiver import bt_receiver
 from app.services.hybrid_transport import (
     DEFAULT_BACKEND_PORT,
@@ -1238,11 +1240,13 @@ def get_transport_status(
     db: Session = Depends(get_db),
 ):
     bt_stat = bt_receiver.status()
+    ble_stat = ble_gatt_receiver.status()
     lan_ips = detect_local_ipv4_addresses()
     sync_stat = build_health_sync_status(user_id=auth.user.id, db=db)
     candidates = build_transport_candidates(
         port=DEFAULT_BACKEND_PORT,
         bt_status=bt_stat,
+        ble_gatt_status=ble_stat,
     )
     state_snap = transport_state.snapshot()
     active_transport = sync_stat.get("last_transport") or state_snap.get("last_transport")
@@ -1258,6 +1262,7 @@ def get_transport_status(
         "last_transport": sync_stat.get("last_transport"),
         "transport_counts": sync_stat.get("transport_counts", {}),
         "bluetooth_receiver": bt_stat,
+        "ble_gatt_receiver": ble_stat,
         "transports": candidates,
         "recent_switches": state_snap.get("recent_switches", []),
     }
@@ -1291,3 +1296,128 @@ def start_bluetooth_receiver(current_user: User = Depends(get_current_user)):  #
 def stop_bluetooth_receiver(current_user: User = Depends(get_current_user)):  # noqa: ARG001
     st = bt_receiver.stop()
     return {"status": "stopped", "bluetooth_receiver": st}
+
+
+# ------------------------------------------------------------------------------
+# Windows BLE GATT Receiver Endpoints (Direct Android -> Laptop Health Sync)
+# ------------------------------------------------------------------------------
+
+
+@router.get("/transport/ble-gatt/status")
+def get_ble_gatt_status(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    st = ble_gatt_receiver.status(refresh_adapter=True)
+    total_ble_records = (
+        db.query(func.count(WearableHealthRecord.id))
+        .filter(
+            WearableHealthRecord.user_id == current_user.id,
+            WearableHealthRecord.transport == "ble_gatt",
+        )
+        .scalar()
+        or 0
+    )
+    last_ble_sync = (
+        db.query(WearableSyncLog)
+        .filter(
+            WearableSyncLog.user_id == current_user.id,
+            WearableSyncLog.transport == "ble_gatt",
+        )
+        .order_by(WearableSyncLog.created_at.desc(), WearableSyncLog.id.desc())
+        .first()
+    )
+    error_count = (
+        db.query(func.count(BleGattTransferLog.id))
+        .filter(
+            BleGattTransferLog.user_id == current_user.id,
+            BleGattTransferLog.status.in_(["error", "timeout", "unauthorized", "partial"]),
+        )
+        .scalar()
+        or 0
+    )
+    latest_link = (
+        db.query(WearableAccountLink)
+        .filter(
+            WearableAccountLink.user_id == current_user.id,
+            WearableAccountLink.is_active == True,  # noqa: E712
+            WearableAccountLink.revoked_at.is_(None),
+            WearableAccountLink.last_transport == "ble_gatt",
+        )
+        .order_by(WearableAccountLink.last_sync_at.desc().nullslast())
+        .first()
+    )
+    return {
+        **st,
+        "total_received_records": int(total_ble_records),
+        "last_successful_sync_at": last_ble_sync.synced_at if last_ble_sync else None,
+        "last_sync_status": last_ble_sync.status if last_ble_sync else None,
+        "connected_account_device_label": latest_link.device_label if latest_link else None,
+        "user_transfer_error_count": int(error_count),
+    }
+
+
+@router.post("/transport/ble-gatt/start")
+def start_ble_gatt_receiver(current_user: User = Depends(get_current_user)):  # noqa: ARG001
+    try:
+        st = ble_gatt_receiver.start()
+        return {"status": "running", "ble_gatt_receiver": st}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
+@router.post("/transport/ble-gatt/stop")
+def stop_ble_gatt_receiver(current_user: User = Depends(get_current_user)):  # noqa: ARG001
+    st = ble_gatt_receiver.stop()
+    return {"status": "stopped", "ble_gatt_receiver": st}
+
+
+@router.get("/transport/ble-gatt/transfers")
+def list_ble_gatt_transfers(
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    total = (
+        db.query(func.count(BleGattTransferLog.id))
+        .filter(BleGattTransferLog.user_id == current_user.id)
+        .scalar()
+        or 0
+    )
+    rows = (
+        db.query(BleGattTransferLog)
+        .filter(BleGattTransferLog.user_id == current_user.id)
+        .order_by(BleGattTransferLog.created_at.desc(), BleGattTransferLog.id.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    return {
+        "total": int(total),
+        "limit": limit,
+        "offset": offset,
+        "items": [
+            {
+                "id": r.id,
+                "transfer_id": r.transfer_id,
+                "idempotency_key": r.idempotency_key,
+                "client_address_masked": r.client_address_masked,
+                "device_label": r.device_label,
+                "msg_type": r.msg_type,
+                "status": r.status,
+                "total_chunks": r.total_chunks,
+                "received_chunks": r.received_chunks,
+                "duplicate_chunks": r.duplicate_chunks,
+                "payload_bytes": r.payload_bytes,
+                "accepted_count": r.accepted_count,
+                "duplicate_count": r.duplicate_count,
+                "rejected_count": r.rejected_count,
+                "error_code": r.error_code,
+                "error_summary": r.error_summary,
+                "duration_ms": r.duration_ms,
+                "created_at": _format_utc_iso(r.created_at),
+            }
+            for r in rows
+        ],
+    }

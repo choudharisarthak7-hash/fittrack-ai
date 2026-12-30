@@ -62,10 +62,12 @@ function getCoverProjection(canvasW, canvasH, videoW, videoH) {
 export const SkeletonOverlay = forwardRef(
   ({ landmarks, isFormCorrect = true, statusLevel = 'green', errorJoints = [], mirrored = true }, ref) => {
     const canvasRef = useRef(null);
+    const ctxRef = useRef(null);
 
     const drawFrame = (lms, options = {}) => {
+      const tStart = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
       const canvas = canvasRef.current;
-      if (!canvas) return;
+      if (!canvas) return 0;
 
       const displayW = canvas.clientWidth || 1280;
       const displayH = canvas.clientHeight || 720;
@@ -74,13 +76,22 @@ export const SkeletonOverlay = forwardRef(
         canvas.height = displayH;
       }
 
-      const ctx = canvas.getContext('2d');
+      if (!ctxRef.current) {
+        ctxRef.current =
+          canvas.getContext('2d', { alpha: true, desynchronized: true }) || canvas.getContext('2d');
+      }
+      const ctx = ctxRef.current;
+      if (!ctx) return 0;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      if (!lms || lms.length < 29) return;
+      if (!lms || lms.length < 29) return 0;
 
       const level = options.statusLevel || (options.isFormCorrect === false ? 'red' : 'green');
       const errorSet = new Set(options.errorJoints || []);
+      const errorsOnly = Boolean(options.errorsOnly);
+      if (errorsOnly && errorSet.size === 0) {
+        return 0;
+      }
       const basePalette = PALETTES[level] || PALETTES.green;
       const hasTargetedErrors = errorSet.size > 0;
 
@@ -98,32 +109,42 @@ export const SkeletonOverlay = forwardRef(
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
 
-      // 1. Draw Bones (highlight segments connected to problematic joints in Rose Red)
+      // 1. Fast vector-glow + core bones (avoids slow shadowBlur Gaussian passes per frame)
       for (let i = 0; i < CONNECTIONS.length; i++) {
         const [startIdx, endIdx] = CONNECTIONS[i];
         const p1 = lms[startIdx];
         const p2 = lms[endIdx];
         if (getLandmarkVis(p1) >= 0.40 && getLandmarkVis(p2) >= 0.40) {
           const isSegmentError = errorSet.has(startIdx) || errorSet.has(endIdx);
+          if (errorsOnly && !isSegmentError) continue;
           const segPalette = isSegmentError
             ? PALETTES.red
             : hasTargetedErrors
             ? PALETTES.green
             : basePalette;
 
-          ctx.shadowBlur = isSegmentError ? 14 : 8;
-          ctx.shadowColor = segPalette.stroke;
-          ctx.strokeStyle = segPalette.stroke;
-          ctx.lineWidth = isSegmentError ? 6 : 4;
+          const x1 = toX(p1.x);
+          const y1 = toY(p1.y);
+          const x2 = toX(p2.x);
+          const y2 = toY(p2.y);
 
+          ctx.strokeStyle = segPalette.glow;
+          ctx.lineWidth = isSegmentError ? 10 : 7;
           ctx.beginPath();
-          ctx.moveTo(toX(p1.x), toY(p1.y));
-          ctx.lineTo(toX(p2.x), toY(p2.y));
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+
+          ctx.strokeStyle = segPalette.stroke;
+          ctx.lineWidth = isSegmentError ? 5 : 3.5;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
           ctx.stroke();
         }
       }
 
-      // 2. Draw Joints (problematic joints get prominent red alert ring)
+      // 2. Crisp joint markers (problematic joints get wider red alert halo)
       KEY_JOINT_SET.forEach((idx) => {
         const lm = lms[idx];
         const vis = getLandmarkVis(lm);
@@ -131,31 +152,29 @@ export const SkeletonOverlay = forwardRef(
           const cx = toX(lm.x);
           const cy = toY(lm.y);
           const isJointError = errorSet.has(idx);
+          if (errorsOnly && !isJointError) return;
           const jPalette = isJointError
             ? PALETTES.red
             : hasTargetedErrors
             ? PALETTES.green
             : basePalette;
 
-          ctx.shadowBlur = isJointError ? 18 : 10;
-          ctx.shadowColor = jPalette.glow;
-
           if (isJointError) {
             ctx.strokeStyle = '#fb7185';
             ctx.lineWidth = 2.5;
             ctx.beginPath();
-            ctx.arc(cx, cy, 13, 0, 2 * Math.PI);
+            ctx.arc(cx, cy, 12.5, 0, 2 * Math.PI);
             ctx.stroke();
           }
 
           ctx.fillStyle = jPalette.glow;
           ctx.beginPath();
-          ctx.arc(cx, cy, isJointError ? 10 : 7.5, 0, 2 * Math.PI);
+          ctx.arc(cx, cy, isJointError ? 9.5 : 7, 0, 2 * Math.PI);
           ctx.fill();
 
           ctx.fillStyle = lm.carriedOver ? '#f59e0b' : jPalette.fill;
           ctx.beginPath();
-          ctx.arc(cx, cy, isJointError ? 5.5 : 4.5, 0, 2 * Math.PI);
+          ctx.arc(cx, cy, isJointError ? 5.5 : 4.2, 0, 2 * Math.PI);
           ctx.fill();
 
           ctx.strokeStyle = '#ffffff';
@@ -165,6 +184,8 @@ export const SkeletonOverlay = forwardRef(
       });
 
       ctx.restore();
+      const tEnd = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+      return Math.max(0, Math.round((tEnd - tStart) * 10) / 10);
     };
 
     useImperativeHandle(ref, () => ({
@@ -172,8 +193,8 @@ export const SkeletonOverlay = forwardRef(
       clear: () => {
         const canvas = canvasRef.current;
         if (!canvas) return;
-        const ctx = canvas.getContext('2d');
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const ctx = ctxRef.current || canvas.getContext('2d');
+        ctx?.clearRect(0, 0, canvas.width, canvas.height);
       },
     }));
 

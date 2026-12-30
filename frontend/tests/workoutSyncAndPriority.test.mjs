@@ -365,3 +365,49 @@ test('TEST G: Event synchronization pipeline handles all 26 supported exercises 
     env.restore();
   }
 });
+
+test('TEST H: Frame/object duplicate commitRepetition blocked & synchronous REP_CORRECT+ENCOURAGEMENT preserves rep speech', async () => {
+  const env = createControlledVoiceEnv();
+  const mgr = createWorkoutEventManager();
+  mgr.resetSession('Squat', 'en');
+
+  try {
+    // 1. Frame/object deduplication prevents double counting identical rep objects or frame timestamps
+    const sharedAnalysis = { repCompleted: true, repValid: true, repOutcome: 'CORRECT', exercise: 'Squat', formScore: 95 };
+    const c1 = mgr.commitRepetition(sharedAnalysis, { language: 'en', frameTimestampMs: 1234 });
+    const dupObj = mgr.commitRepetition(sharedAnalysis, { language: 'en', frameTimestampMs: 1250 });
+    const dupTs = mgr.commitRepetition({ ...sharedAnalysis }, { language: 'en', frameTimestampMs: 1234 });
+    assert.ok(c1);
+    assert.equal(dupObj, null);
+    assert.equal(dupTs, null);
+    assert.equal(mgr.getSnapshot().correctReps, 1);
+
+    // 2. While speaking an earlier message, commit half-way milestone (rep 6 of 12) which emits REP_CORRECT + ENCOURAGEMENT
+    env.coach.speak('Get ready', true, 'en', false);
+    for (let r = 2; r <= 6; r++) {
+      const committed = mgr.commitRepetition(
+        { repCompleted: true, repValid: true, repOutcome: 'CORRECT', exercise: 'Squat', formScore: 96 },
+        { language: 'en', targetReps: 12, frameTimestampMs: 2000 + r * 800 }
+      );
+      if (r < 6) {
+        env.coach.handleWorkoutEvent(committed.event);
+        env.synth.finishCurrent();
+      } else {
+        // Trigger cancel + microtask dispatch by simulating active browser synth transition
+        env.coach.isBrowserSynth = true;
+        env.coach.handleWorkoutEvent(committed.event);
+        if (committed.encouragementEvent) {
+          env.coach.handleWorkoutEvent(committed.encouragementEvent);
+        }
+        await Promise.resolve();
+        env.coach.isBrowserSynth = false;
+      }
+    }
+
+    assert.ok(env.spoken.some((s) => s.text === 'Six'), 'Rep 6 must not be cancelled by synchronous follow-up encouragement');
+    env.synth.finishCurrent();
+  } finally {
+    env.coach.toggleVoice(false);
+    env.restore();
+  }
+});

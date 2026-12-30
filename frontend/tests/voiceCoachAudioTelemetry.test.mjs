@@ -125,7 +125,7 @@ test('VoiceCoach setCooldowns, playAlertSound statuses, getAudioTelemetry, and t
     assert.equal(check.soundOk, true);
     assert.equal(check.voiceOk, true);
 
-    await new Promise((r) => setTimeout(r, 70));
+    await new Promise((r) => setTimeout(r, 220));
     assert.ok(env.spoken.some((s) => s.lang.startsWith('mr')));
     const telAfter = coach.getAudioTelemetry('mr');
     assert.equal(telAfter.voiceStatus.available, true);
@@ -219,5 +219,28 @@ test('VoiceCoach playAlertSound reports RESUMING when AudioContext starts suspen
   } finally {
     globalThis.window = prevWin;
     globalThis.AudioContext = prevAudio;
+  }
+});
+
+test('VoiceCoach delays corrective speech cleanly right after alert beep to prevent overlap', async () => {
+  const env = createSpeechEnv({
+    voices: [{ lang: 'en-US', name: 'English US' }],
+    ctxState: 'running',
+  });
+  try {
+    const coach = new VoiceCoach();
+    coach.setCooldowns({ soundMs: 0 });
+    coach.playAlertSound();
+    assert.equal(env.getOscStarted(), 1);
+    const queued = coach.speak('Keep your back straight!', true, 'en', true);
+    assert.equal(queued, true);
+    // Immediately after beep, speech is deferred (~150ms) rather than overlapping the 140ms chirp
+    assert.equal(env.spoken.length, 0);
+    await new Promise((r) => setTimeout(r, 220));
+    assert.equal(env.spoken.length, 1);
+    assert.equal(env.spoken[0].text, 'Keep your back straight!');
+    coach.toggleVoice(false);
+  } finally {
+    env.restore();
   }
 });

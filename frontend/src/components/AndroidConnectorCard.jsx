@@ -70,6 +70,10 @@ export const AndroidConnectorCard = ({ onSyncUpdated }) => {
   const [usbStatus, setUsbStatus] = useState(null);
   const [usbBusy, setUsbBusy] = useState(false);
   const [btBusy, setBtBusy] = useState(false);
+  const [bleGattStatus, setBleGattStatus] = useState(null);
+  const [bleGattTransfers, setBleGattTransfers] = useState([]);
+  const [bleGattBusy, setBleGattBusy] = useState(false);
+  const [showBleUuids, setShowBleUuids] = useState(false);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [banner, setBanner] = useState('');
@@ -83,12 +87,14 @@ export const AndroidConnectorCard = ({ onSyncUpdated }) => {
     async (silent = false) => {
       if (!silent) setLoading(true);
       try {
-        const [connRes, devRes, statRes, histRes, trRes] = await Promise.all([
+        const [connRes, devRes, statRes, histRes, trRes, bleStatRes, bleTxRes] = await Promise.all([
           axios.get('/api/v1/wearables/connections'),
           axios.get('/api/v1/wearables/devices'),
           axios.get('/api/v1/health-sync/status'),
           axios.get('/api/v1/health-sync/history?limit=8&offset=0'),
           axios.get('/api/v1/transport/status').catch(() => ({ data: null })),
+          axios.get('/api/v1/transport/ble-gatt/status').catch(() => ({ data: null })),
+          axios.get('/api/v1/transport/ble-gatt/transfers?limit=8&offset=0').catch(() => ({ data: null })),
         ]);
         const nextConns = connRes.data?.connections || [];
         const nextDevs = Array.isArray(devRes.data) ? devRes.data : [];
@@ -96,6 +102,12 @@ export const AndroidConnectorCard = ({ onSyncUpdated }) => {
         const nextHist = histRes.data?.items || [];
         if (trRes?.data) {
           setTransportStatus(trRes.data);
+        }
+        if (bleStatRes?.data) {
+          setBleGattStatus(bleStatRes.data);
+        }
+        if (bleTxRes?.data?.items) {
+          setBleGattTransfers(bleTxRes.data.items);
         }
 
         const activeCount = nextConns.filter((c) => c.is_active).length;
@@ -303,10 +315,35 @@ export const AndroidConnectorCard = ({ onSyncUpdated }) => {
     }
   };
 
+  const handleToggleBleGatt = async () => {
+    const running = Boolean(bleGattStatus?.running || transportStatus?.ble_gatt_receiver?.running);
+    setBleGattBusy(true);
+    setErrorMsg('');
+    setBanner('');
+    try {
+      const endpoint = running ? '/api/v1/transport/ble-gatt/stop' : '/api/v1/transport/ble-gatt/start';
+      const res = await axios.post(endpoint);
+      if (res.data?.ble_gatt_receiver) {
+        setBleGattStatus((prev) => ({ ...(prev || {}), ...res.data.ble_gatt_receiver }));
+      }
+      setBanner(
+        running
+          ? 'Windows BLE GATT receiver stopped.'
+          : 'Windows BLE GATT receiver started and advertising for Android FitTrack AI.'
+      );
+      await loadAll(true);
+    } catch (err) {
+      setErrorMsg(err.response?.data?.detail || 'Could not update Windows BLE GATT receiver.');
+    } finally {
+      setBleGattBusy(false);
+    }
+  };
+
   const activeLinksCount = connections.filter((c) => c.is_active).length;
   const activeTransport = syncStatus?.last_transport || transportStatus?.active_transport || null;
   const lanIps = transportStatus?.lan_ipv4_addresses || [];
   const btReceiver = transportStatus?.bluetooth_receiver || null;
+  const bleReceiver = bleGattStatus || transportStatus?.ble_gatt_receiver || null;
   const adbReverseCommand =
     usbStatus?.adb_reverse_command || transportStatus?.adb_reverse_command || 'adb reverse tcp:8000 tcp:8000';
   const usbBadge = (() => {
@@ -514,8 +551,176 @@ export const AndroidConnectorCard = ({ onSyncUpdated }) => {
               {btBusy ? '...' : btReceiver?.running ? 'Stop' : 'Start'}
             </button>
           </div>
-          <div className="text-[10px] text-amber-300/90">Sending over RFCOMM requires APK rebuild.</div>
+              <div className="text-[10px] text-amber-300/90">Sending over RFCOMM requires APK rebuild.</div>
         </div>
+      </div>
+
+      {/* Dedicated Windows BLE GATT Health Receiver Panel */}
+      <div className="p-4 rounded-2xl bg-slate-950/80 border border-cyan-800/60 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-cyan-300">
+                <Bluetooth className="w-4 h-4" />
+                BLE GATT Health Receiver (Android → Laptop Direct)
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
+                  bleReceiver?.state === 'advertising'
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    : bleReceiver?.state === 'reconnecting' || bleReceiver?.state === 'starting'
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                    : bleReceiver?.state === 'radio_off' || bleReceiver?.state === 'error'
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                    : 'bg-slate-800 text-slate-300 border-slate-700'
+                }`}
+              >
+                {bleReceiver?.state || 'stopped'}
+              </span>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-900 border border-slate-700 text-slate-300">
+                Protocol v{bleReceiver?.protocol_version || 1}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400">
+              No internet or Wi-Fi required. Adapter:{' '}
+              <strong className="text-slate-200">
+                {bleReceiver?.adapter_available
+                  ? `${bleReceiver.peripheral_role_supported ? 'BLE GATT Server Ready' : 'No Peripheral Role'} · Radio ${String(bleReceiver.radio_state || 'unknown').toUpperCase()}`
+                  : 'Unavailable'}
+              </strong>
+              {bleReceiver?.adapter_address_masked ? ` (${bleReceiver.adapter_address_masked})` : ''}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowBleUuids((v) => !v)}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-bold text-slate-200"
+            >
+              {showBleUuids ? 'Hide UUIDs' : 'Show UUIDs'}
+            </button>
+            <button
+              type="button"
+              disabled={bleGattBusy || (!bleReceiver?.running && bleReceiver?.supported === false)}
+              onClick={handleToggleBleGatt}
+              className={`px-3 py-1.5 rounded-lg border text-[11px] font-extrabold disabled:opacity-40 ${
+                bleReceiver?.running
+                  ? 'bg-rose-950/70 hover:bg-rose-900 border-rose-700 text-rose-200'
+                  : 'bg-cyan-500/20 hover:bg-cyan-500/30 border-cyan-500/50 text-cyan-200'
+              }`}
+            >
+              {bleGattBusy ? 'Working...' : bleReceiver?.running ? 'Stop Receiver' : 'Start Receiver'}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px]">
+          <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800">
+            <div className="text-[10px] text-slate-400 font-semibold">Connected Device</div>
+            <div className="font-bold text-white truncate mt-0.5">
+              {bleReceiver?.connected_device_count > 0
+                ? `${bleReceiver.connected_device_count} connected`
+                : bleReceiver?.connected_account_device_label || 'None'}
+            </div>
+          </div>
+          <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800">
+            <div className="text-[10px] text-slate-400 font-semibold">Last BLE Sync</div>
+            <div className="font-bold text-slate-200 truncate mt-0.5">
+              {bleReceiver?.last_successful_sync_at
+                ? formatDateTime(bleReceiver.last_successful_sync_at)
+                : bleReceiver?.last_sync_at
+                ? formatDateTime(bleReceiver.last_sync_at)
+                : 'Never'}
+            </div>
+          </div>
+          <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800">
+            <div className="text-[10px] text-slate-400 font-semibold">Total Records</div>
+            <div className="font-extrabold text-emerald-300 mt-0.5">
+              {bleReceiver?.total_received_records ?? syncStatus?.transport_counts?.ble_gatt ?? 0}
+            </div>
+          </div>
+          <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800">
+            <div className="text-[10px] text-slate-400 font-semibold">Pending</div>
+            <div className="font-bold text-amber-300 mt-0.5">
+              {bleReceiver?.pending_transfers ?? 0} tx / {bleReceiver?.pending_chunks ?? 0} ch
+            </div>
+          </div>
+          <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800">
+            <div className="text-[10px] text-slate-400 font-semibold">Transfer Errors</div>
+            <div className="font-bold text-rose-300 mt-0.5">
+              {(bleReceiver?.user_transfer_error_count ?? 0) > 0
+                ? bleReceiver.user_transfer_error_count
+                : bleReceiver?.transfers_failed ?? 0}
+            </div>
+          </div>
+          <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800">
+            <div className="text-[10px] text-slate-400 font-semibold">Reconnect</div>
+            <div className="font-bold text-cyan-300 capitalize truncate mt-0.5">
+              {String(bleReceiver?.reconnect_status || 'idle').replaceAll('_', ' ')}
+              {(bleReceiver?.reconnect_attempts ?? 0) > 0 ? ` (${bleReceiver.reconnect_attempts})` : ''}
+            </div>
+          </div>
+        </div>
+
+        {(bleReceiver?.adapter_reason || bleReceiver?.last_error) && (
+          <div className="text-[10px] px-2.5 py-1.5 rounded-lg bg-amber-950/45 border border-amber-700/60 text-amber-200">
+            {bleReceiver.last_error || bleReceiver.adapter_reason}
+          </div>
+        )}
+
+        {showBleUuids && bleReceiver?.service_uuid && (
+          <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-1.5 text-[10px] font-mono text-slate-300">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate">Service: <strong className="text-cyan-300">{bleReceiver.service_uuid}</strong></span>
+              <button type="button" onClick={() => copyText(bleReceiver.service_uuid, 'BLE service UUID')} className="text-cyan-400 hover:underline shrink-0">Copy</button>
+            </div>
+            {bleReceiver.characteristics && Object.entries(bleReceiver.characteristics).map(([k, val]) => (
+              <div key={k} className="flex items-center justify-between gap-2">
+                <span className="truncate">{k}: <span className="text-slate-100">{val}</span></span>
+                <button type="button" onClick={() => copyText(val, `${k} UUID`)} className="text-cyan-400 hover:underline shrink-0">Copy</button>
+              </div>
+            ))}
+            <div className="text-slate-400 font-sans pt-1">
+              Standalone command: <code>run_ble_receiver.bat</code> (or <code>python -m app.services.ble_gatt_server</code>).
+            </div>
+          </div>
+        )}
+
+        {bleGattTransfers.length > 0 && (
+          <div className="overflow-x-auto pt-1">
+            <div className="text-[11px] font-bold text-slate-300 mb-1.5">Recent BLE GATT Transfers</div>
+            <table className="w-full text-[10px] text-left">
+              <thead className="text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th className="py-1 pr-2">Time</th>
+                  <th className="py-1 pr-2">TX</th>
+                  <th className="py-1 pr-2">Type</th>
+                  <th className="py-1 pr-2">Chunks</th>
+                  <th className="py-1 pr-2">Status</th>
+                  <th className="py-1 pr-2">Acc / Dup / Rej</th>
+                  <th className="py-1">Code</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60 text-slate-200">
+                {bleGattTransfers.map((tx) => (
+                  <tr key={tx.id}>
+                    <td className="py-1 pr-2 whitespace-nowrap">{formatDateTime(tx.created_at)}</td>
+                    <td className="py-1 pr-2 font-mono">#{tx.transfer_id}</td>
+                    <td className="py-1 pr-2">{tx.msg_type || '-'}</td>
+                    <td className="py-1 pr-2">{tx.received_chunks}/{tx.total_chunks}</td>
+                    <td className="py-1 pr-2 uppercase font-bold">
+                      <span className={tx.status === 'completed' ? 'text-emerald-300' : tx.status === 'partial' ? 'text-amber-300' : 'text-rose-300'}>
+                        {tx.status}
+                      </span>
+                    </td>
+                    <td className="py-1 pr-2">{tx.accepted_count} / {tx.duplicate_count} / {tx.rejected_count}</td>
+                    <td className="py-1 font-mono text-slate-300" title={tx.error_summary || ''}>{tx.error_code}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* Main Split: QR Generator + Status / Connections */}

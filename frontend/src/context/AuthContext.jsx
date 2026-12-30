@@ -21,17 +21,17 @@ export const AuthProvider = ({ children }) => {
     }
   }, [token]);
 
-  const fetchCurrentUser = async () => {
+  const fetchCurrentUser = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const res = await axios.get('/api/auth/me');
       setUser(res.data);
       setAuthError(null);
     } catch (err) {
       console.error('Failed to fetch authenticated user profile', err);
-      logout();
+      if (!silent) logout();
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -93,7 +93,7 @@ export const AuthProvider = ({ children }) => {
         login,
         logout,
         updateUserProfile,
-        refreshUser: fetchCurrentUser
+        refreshUser: () => fetchCurrentUser(true)
       }}
     >
       {children}

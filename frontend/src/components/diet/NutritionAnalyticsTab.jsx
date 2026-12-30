@@ -65,6 +65,15 @@ export const NutritionAnalyticsTab = ({ refreshSignal, onWeightLogged }) => {
   }
 
   const series = data.daily_series || [];
+  const targets = data.targets || {};
+  const summary = data.summary || {};
+
+  const targetVsActualData = [
+    { metric: 'Protein (g)', Target: targets.protein_g || 0, ActualAvg: summary.avg_protein_g || 0 },
+    { metric: 'Carbs (g)', Target: targets.carbs_g || 0, ActualAvg: summary.avg_carbs_g || 0 },
+    { metric: 'Fats (g)', Target: targets.fats_g || 0, ActualAvg: summary.avg_fats_g || 0 },
+    { metric: 'Fiber (g)', Target: targets.fiber_g || 0, ActualAvg: summary.avg_fiber_g || 0 },
+  ];
 
   return (
     <div className="space-y-6">
@@ -76,7 +85,7 @@ export const NutritionAnalyticsTab = ({ refreshSignal, onWeightLogged }) => {
             <span>Nutrition Progress Analytics (Live Database Records)</span>
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Compare your logged calories, macronutrients, hydration, meal consistency, and body weight over time.
+            Compare target vs actual calories, macronutrients, dietary fiber, hydration, meal consistency, and body weight.
           </p>
         </div>
 
@@ -101,12 +110,50 @@ export const NutritionAnalyticsTab = ({ refreshSignal, onWeightLogged }) => {
         </div>
       </div>
 
+      {/* Target vs Actual Summary Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="glass-card rounded-2xl p-4 border border-slate-800">
+          <div className="text-[10px] font-extrabold uppercase text-slate-400">Avg Daily Calories vs Target</div>
+          <div className="text-xl font-black text-white mt-1">
+            {summary.avg_calories || 0}{' '}
+            <span className="text-xs font-bold text-slate-400">/ {targets.daily_calories || 0} kcal</span>
+          </div>
+          <div className="text-[11px] text-cyan-400 font-bold mt-1">{summary.logged_days || 0} active logged days</div>
+        </div>
+        <div className="glass-card rounded-2xl p-4 border border-slate-800">
+          <div className="text-[10px] font-extrabold uppercase text-slate-400">Avg Protein vs Target</div>
+          <div className="text-xl font-black text-emerald-400 mt-1">
+            {summary.avg_protein_g || 0}g{' '}
+            <span className="text-xs font-bold text-slate-400">/ {targets.protein_g || 0}g</span>
+          </div>
+          <div className="text-[11px] text-slate-400 mt-1">
+            {targets.protein_g ? Math.min(100, Math.round(((summary.avg_protein_g || 0) / targets.protein_g) * 100)) : 0}% goal attainment
+          </div>
+        </div>
+        <div className="glass-card rounded-2xl p-4 border border-slate-800">
+          <div className="text-[10px] font-extrabold uppercase text-slate-400">Avg Fiber vs Target</div>
+          <div className="text-xl font-black text-amber-300 mt-1">
+            {summary.avg_fiber_g || 0}g{' '}
+            <span className="text-xs font-bold text-slate-400">/ {targets.fiber_g || 30}g</span>
+          </div>
+          <div className="text-[11px] text-slate-400 mt-1">Estimated dietary fiber</div>
+        </div>
+        <div className="glass-card rounded-2xl p-4 border border-slate-800">
+          <div className="text-[10px] font-extrabold uppercase text-slate-400">Avg Daily Hydration</div>
+          <div className="text-xl font-black text-blue-400 mt-1">
+            {summary.avg_water_ml || 0}{' '}
+            <span className="text-xs font-bold text-slate-400">/ {targets.water_target_ml || 3000} ml</span>
+          </div>
+          <div className="text-[11px] text-slate-400 mt-1">Across {rangeDays}-day window</div>
+        </div>
+      </div>
+
       {/* Charts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Calorie Consumption vs Burned & Balance */}
+        {/* Target vs Actual Calories */}
         <div className="glass-card rounded-3xl p-5 border border-slate-800 space-y-3">
           <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
-            <Flame className="w-4 h-4 text-orange-400" /> Daily Calories Consumed, Burned & Net Balance
+            <Flame className="w-4 h-4 text-orange-400" /> Calories: Target vs Actual Consumed &amp; Burned
           </h3>
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
@@ -116,17 +163,35 @@ export const NutritionAnalyticsTab = ({ refreshSignal, onWeightLogged }) => {
                 <YAxis stroke={chartTheme.axis} fontSize={11} />
                 <Tooltip contentStyle={chartTheme.tooltipStyle} />
                 <Legend wrapperStyle={{ fontSize: '11px' }} />
-                <Bar dataKey="calories_consumed" name="Consumed (kcal)" fill="#06b6d4" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="calorie_target" name="Target (kcal)" fill="#475569" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="calories_consumed" name="Actual Consumed (kcal)" fill="#06b6d4" radius={[4, 4, 0, 0]} />
                 <Bar dataKey="calories_burned" name="Burned (kcal)" fill="#f97316" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="calorie_balance" name="Net Balance" fill="#a855f7" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        {/* Protein, Carbs, Fats Trends */}
+        {/* Target vs Actual Macros & Fiber Comparison */}
         <div className="glass-card rounded-3xl p-5 border border-slate-800 space-y-3">
-          <h3 className="text-sm font-extrabold text-white">Macronutrient Intake Trend (g)</h3>
+          <h3 className="text-sm font-extrabold text-white">Target vs Average Macro &amp; Fiber Intake (g)</h3>
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={targetVsActualData}>
+                <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} />
+                <XAxis dataKey="metric" stroke={chartTheme.axis} fontSize={11} />
+                <YAxis stroke={chartTheme.axis} fontSize={11} />
+                <Tooltip contentStyle={chartTheme.tooltipStyle} />
+                <Legend wrapperStyle={{ fontSize: '11px' }} />
+                <Bar dataKey="Target" name="Daily Target (g)" fill="#475569" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="ActualAvg" name="Actual Avg (g)" fill="#10b981" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        {/* Protein, Carbs, Fats & Fiber Trends */}
+        <div className="glass-card rounded-3xl p-5 border border-slate-800 space-y-3">
+          <h3 className="text-sm font-extrabold text-white">Daily Macronutrient &amp; Fiber Trend (g)</h3>
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={series}>
@@ -138,6 +203,7 @@ export const NutritionAnalyticsTab = ({ refreshSignal, onWeightLogged }) => {
                 <Area type="monotone" dataKey="protein_g" name="Protein (g)" stroke="#10b981" fill="#10b981" fillOpacity={0.2} />
                 <Area type="monotone" dataKey="carbs_g" name="Carbs (g)" stroke="#0ea5e9" fill="#0ea5e9" fillOpacity={0.18} />
                 <Area type="monotone" dataKey="fats_g" name="Fats (g)" stroke="#c084fc" fill="#c084fc" fillOpacity={0.15} />
+                <Area type="monotone" dataKey="fiber_g" name="Fiber (g)" stroke="#fbbf24" fill="#fbbf24" fillOpacity={0.15} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -221,7 +287,7 @@ export const NutritionAnalyticsTab = ({ refreshSignal, onWeightLogged }) => {
                   <th className="py-2 pr-3">Slot</th>
                   <th className="py-2 pr-3">Portion</th>
                   <th className="py-2 pr-3">Calories</th>
-                  <th className="py-2">Macros (P / C / F)</th>
+                  <th className="py-2">Macros (P / C / F / Fib)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
@@ -237,7 +303,7 @@ export const NutritionAnalyticsTab = ({ refreshSignal, onWeightLogged }) => {
                     <td className="py-2.5 pr-3">{log.portion_multiplier}x</td>
                     <td className="py-2.5 pr-3 font-extrabold text-cyan-300">{log.calories} kcal</td>
                     <td className="py-2.5 text-slate-300">
-                      {log.protein_g}g / {log.carbs_g}g / {log.fats_g}g
+                      {log.protein_g}g / {log.carbs_g}g / {log.fats_g}g / {log.fiber_g || 0}g
                     </td>
                   </tr>
                 ))}

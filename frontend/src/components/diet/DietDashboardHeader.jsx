@@ -3,15 +3,22 @@ import {
   Sparkles,
   Droplets,
   Plus,
-  CheckCircle2,
-  Calendar,
+  Minus,
   SlidersHorizontal,
   Save,
   Flame,
+  Info,
 } from 'lucide-react';
 
 const ALLERGY_OPTIONS = ['Dairy', 'Peanuts', 'Gluten', 'Soy', 'Eggs', 'Tree Nuts', 'Fish/Seafood', 'Sesame'];
-const GOAL_OPTIONS = ['Weight Gain', 'Weight Loss', 'Muscle Building', 'General Fitness'];
+const GOAL_OPTIONS = [
+  { value: 'Weight Gain', label: 'Weight Gain' },
+  { value: 'Weight Loss', label: 'Weight Loss' },
+  { value: 'Muscle Building', label: 'Muscle Building' },
+  { value: 'General Fitness', label: 'General Workout / Fitness' },
+  { value: 'Yoga', label: 'Yoga' },
+  { value: 'Sports Training', label: 'Sports Training' },
+];
 const ACTIVITY_OPTIONS = ['Sedentary', 'Light', 'Moderate', 'Active', 'Athlete'];
 const PREF_OPTIONS = ['Veg', 'Non-Veg', 'Eggetarian', 'Vegan', 'Both'];
 const SCHEDULE_OPTIONS = ['Morning', 'Afternoon', 'Evening', 'Rest Day'];
@@ -77,13 +84,23 @@ const MacroProgressBar = ({ label, consumed, target, unit = 'g', colorClass, bgC
   );
 };
 
-export const DietDashboardHeader = ({ dashboard, onSavePreferences, onAddWater }) => {
+export const DietDashboardHeader = ({
+  dashboard,
+  onSavePreferences,
+  onAddWater,
+  onUpdateWaterTarget,
+}) => {
   const { user, targets, consumed, water, weekly_summary } = dashboard;
 
   const [showCustomize, setShowCustomize] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [customWaterInput, setCustomWaterInput] = useState('');
+  const [editingWaterTarget, setEditingWaterTarget] = useState(false);
+  const [waterTargetDraft, setWaterTargetDraft] = useState(water.water_target || 3000);
   const [prefs, setPrefs] = useState({
     fitness_goal: user.fitness_goal || 'Muscle Building',
+    age: user.age || 25,
+    height: user.height || 170,
     weight: user.weight || 70,
     target_weight: user.target_weight || user.weight || 70,
     activity_level: user.activity_level || 'Moderate',
@@ -113,6 +130,8 @@ export const DietDashboardHeader = ({ dashboard, onSavePreferences, onAddWater }
     try {
       await onSavePreferences({
         ...prefs,
+        age: prefs.age ? parseInt(prefs.age, 10) : undefined,
+        height: prefs.height ? parseFloat(prefs.height) : undefined,
         weight: parseFloat(prefs.weight),
         target_weight: parseFloat(prefs.target_weight),
       });
@@ -137,8 +156,13 @@ export const DietDashboardHeader = ({ dashboard, onSavePreferences, onAddWater }
                 {targets.goal}
               </span>
               <span className="text-[11px] font-semibold px-3 py-1 rounded-full bg-slate-800/90 text-slate-300 border border-slate-700/80">
-                {user.diet_preference} • {user.weight} → {user.target_weight} kg
+                {user.diet_preference} • {user.age}y • {user.height}cm • {user.weight} → {user.target_weight} kg
               </span>
+              {targets.tdee && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-full bg-slate-900 text-cyan-300 border border-slate-700/70">
+                  <Info className="w-3 h-3" /> BMR {targets.bmr} • TDEE {targets.tdee} kcal (Est.)
+                </span>
+              )}
             </div>
 
             <h1 className="text-2xl md:text-3xl font-black text-white tracking-tight">
@@ -203,7 +227,7 @@ export const DietDashboardHeader = ({ dashboard, onSavePreferences, onAddWater }
                 className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white font-semibold"
               >
                 {GOAL_OPTIONS.map((g) => (
-                  <option key={g} value={g}>{g}</option>
+                  <option key={g.value} value={g.value}>{g.label}</option>
                 ))}
               </select>
             </div>
@@ -245,9 +269,32 @@ export const DietDashboardHeader = ({ dashboard, onSavePreferences, onAddWater }
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 md:col-span-2">
               <div>
-                <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1.5">Current Weight (kg)</label>
+                <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1.5">Age (yrs)</label>
+                <input
+                  type="number"
+                  min="12"
+                  max="100"
+                  value={prefs.age}
+                  onChange={(e) => setPrefs({ ...prefs, age: e.target.value })}
+                  className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1.5">Height (cm)</label>
+                <input
+                  type="number"
+                  min="90"
+                  max="250"
+                  step="0.5"
+                  value={prefs.height}
+                  onChange={(e) => setPrefs({ ...prefs, height: e.target.value })}
+                  className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1.5">Weight (kg)</label>
                 <input
                   type="number"
                   step="0.5"
@@ -257,7 +304,7 @@ export const DietDashboardHeader = ({ dashboard, onSavePreferences, onAddWater }
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1.5">Target Weight (kg)</label>
+                <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1.5">Target (kg)</label>
                 <input
                   type="number"
                   step="0.5"
@@ -268,7 +315,7 @@ export const DietDashboardHeader = ({ dashboard, onSavePreferences, onAddWater }
               </div>
             </div>
 
-            <div className="md:col-span-2">
+            <div>
               <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1.5">Allergies (Excluded Automatically)</label>
               <div className="flex flex-wrap gap-1.5">
                 {ALLERGY_OPTIONS.map((al) => {
@@ -307,7 +354,9 @@ export const DietDashboardHeader = ({ dashboard, onSavePreferences, onAddWater }
                     onChange={(e) => setPrefs({ ...prefs, preferred_cuisine: e.target.value })}
                     className="bg-slate-800 border border-slate-700 rounded-xl px-2 py-2 text-xs text-white"
                   >
-                    {['All', 'Maharashtrian', 'Indian', 'Global'].map((c) => <option key={c} value={c}>{c}</option>)}
+                    {['All', 'Indian', 'Maharashtrian', 'North Indian', 'South Indian', 'Global'].map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -339,8 +388,8 @@ export const DietDashboardHeader = ({ dashboard, onSavePreferences, onAddWater }
         )}
       </div>
 
-      {/* Macro Progress & Smart Water Bar */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Macro Progress (including Fiber) & Smart Hydration Bar */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <MacroProgressBar
           label="Protein"
           consumed={consumed.protein_g}
@@ -362,36 +411,117 @@ export const DietDashboardHeader = ({ dashboard, onSavePreferences, onAddWater }
           colorClass="bg-purple-500"
           bgClass="text-purple-400"
         />
+        <MacroProgressBar
+          label="Dietary Fiber"
+          consumed={consumed.fiber_g || 0}
+          target={targets.fiber_g || 30}
+          colorClass="bg-amber-500"
+          bgClass="text-amber-400"
+        />
 
         {/* Smart Hydration Quick Widget */}
-        <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-2.5">
+        <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-2.5 sm:col-span-2 lg:col-span-1">
           <div className="flex items-center justify-between text-xs">
             <span className="font-bold text-blue-300 uppercase tracking-wider flex items-center gap-1.5">
-              <Droplets className="w-4 h-4 text-blue-400" /> Water Intake
+              <Droplets className="w-4 h-4 text-blue-400" /> Water
             </span>
-            <span className="font-extrabold text-white">
+            <button
+              type="button"
+              onClick={() => {
+                setWaterTargetDraft(water.water_target || 3000);
+                setEditingWaterTarget((v) => !v);
+              }}
+              className="font-extrabold text-white hover:text-cyan-300 transition text-right"
+              title="Click to adjust daily water target"
+            >
               {water.water_ml} / {water.water_target} ml
-            </span>
+            </button>
           </div>
           <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
             <div className="h-full bg-blue-500 rounded-full transition-all duration-500" style={{ width: `${waterPct}%` }} />
           </div>
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <div className="flex items-center gap-1.5">
+          {editingWaterTarget ? (
+            <div className="flex items-center gap-1.5 pt-0.5">
+              <input
+                type="number"
+                min="1000"
+                max="8000"
+                step="100"
+                value={waterTargetDraft}
+                onChange={(e) => setWaterTargetDraft(e.target.value)}
+                className="w-20 bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white"
+              />
               <button
-                onClick={() => onAddWater(250)}
-                className="px-2.5 py-1 rounded-lg bg-blue-600/30 hover:bg-blue-600/50 border border-blue-500/40 text-[11px] font-bold text-blue-200 flex items-center gap-1"
+                type="button"
+                onClick={async () => {
+                  const val = parseInt(waterTargetDraft, 10);
+                  if (val >= 1000 && val <= 8000) {
+                    await onUpdateWaterTarget?.(val);
+                    setEditingWaterTarget(false);
+                  }
+                }}
+                className="px-2 py-1 rounded-lg bg-cyan-500 text-slate-950 text-[10px] font-extrabold"
               >
-                <Plus className="w-3 h-3" /> 250ml
-              </button>
-              <button
-                onClick={() => onAddWater(500)}
-                className="px-2.5 py-1 rounded-lg bg-cyan-600/30 hover:bg-cyan-600/50 border border-cyan-500/40 text-[11px] font-bold text-cyan-200 flex items-center gap-1"
-              >
-                <Plus className="w-3 h-3" /> 500ml
+                Save Goal
               </button>
             </div>
-          </div>
+          ) : (
+            <div className="space-y-1.5 pt-0.5">
+              <div className="flex items-center gap-1 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => onAddWater(250)}
+                  className="px-2 py-1 rounded-lg bg-blue-600/30 hover:bg-blue-600/50 border border-blue-500/40 text-[10px] font-bold text-blue-200 inline-flex items-center gap-0.5"
+                >
+                  <Plus className="w-2.5 h-2.5" /> 250ml
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onAddWater(500)}
+                  className="px-2 py-1 rounded-lg bg-cyan-600/30 hover:bg-cyan-600/50 border border-cyan-500/40 text-[10px] font-bold text-cyan-200 inline-flex items-center gap-0.5"
+                >
+                  <Plus className="w-2.5 h-2.5" /> 500ml
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onAddWater(-250)}
+                  disabled={(water.water_ml || 0) <= 0}
+                  className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-slate-700 text-[10px] font-bold text-slate-300 inline-flex items-center gap-0.5"
+                  title="Undo 250ml"
+                >
+                  <Minus className="w-2.5 h-2.5" /> 250
+                </button>
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const ml = parseInt(customWaterInput, 10);
+                  if (ml > 0 && ml <= 3000) {
+                    onAddWater(ml);
+                    setCustomWaterInput('');
+                  }
+                }}
+                className="flex items-center gap-1"
+              >
+                <input
+                  type="number"
+                  min="50"
+                  max="3000"
+                  step="50"
+                  value={customWaterInput}
+                  onChange={(e) => setCustomWaterInput(e.target.value)}
+                  placeholder="Custom ml"
+                  className="flex-1 min-w-0 bg-slate-800/90 border border-slate-700 rounded-lg px-2 py-1 text-[10px] text-white"
+                />
+                <button
+                  type="submit"
+                  className="px-2 py-1 rounded-lg bg-blue-500 hover:bg-blue-400 text-slate-950 text-[10px] font-extrabold"
+                >
+                  Log
+                </button>
+              </form>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -90,8 +90,12 @@ export class WorkoutEventManager {
    * Commits a confirmed repetition outcome from analyzePose() synchronously.
    * Visual counters and voice playback both consume the exact returned event.
    */
-  commitRepetition(analysis, { language = this.language, warningMsg = '', instructionMsg = '', targetReps = 12 } = {}) {
+  commitRepetition(analysis, { language = this.language, warningMsg = '', instructionMsg = '', targetReps = 12, frameTimestampMs = null } = {}) {
     if (!analysis || !analysis.repCompleted) return null;
+    if (analysis === this._lastCommittedAnalysis) return null;
+    if (typeof frameTimestampMs === 'number' && frameTimestampMs === this._lastCommittedFrameMs) {
+      return null;
+    }
 
     const activeLang = language || this.language || 'en';
     const exerciseName = analysis.exercise || this.exerciseName;
@@ -106,6 +110,8 @@ export class WorkoutEventManager {
       return null;
     }
     this._recentSignatures.set(sig, now);
+    this._lastCommittedAnalysis = analysis;
+    this._lastCommittedFrameMs = typeof frameTimestampMs === 'number' ? frameTimestampMs : null;
 
     if (isCorrect) {
       this.correctReps += 1;

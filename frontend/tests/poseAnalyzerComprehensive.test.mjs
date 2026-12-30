@@ -5,6 +5,7 @@ import {
   analyzePose,
   checkPositionReadiness,
   smoothLandmarksAdaptive,
+  smoothLandmarksForDisplay,
   inferCameraView,
 } from '../src/utils/poseAnalyzer.js';
 import {
@@ -314,4 +315,309 @@ test('Video validation tracker computes accurate rep, fault, confidence, and mar
   const md = formatValidationMarkdown(report);
   assert.ok(md.includes('FitTrack AI — Recorded Video Validation Report'));
   assert.ok(md.includes('warn_bicep_swing'));
+});
+
+test('Calf Raise toe-landmark visibility flicker does not trigger bogus instant reps', () => {
+  const frames = Array.from({ length: 10 }, (_, i) => {
+    const lm = makeFrontBody();
+    // Simulate natural flat standing where toes intermittently dip below 0.50 visibility
+    if (i % 2 === 1) {
+      lm[LANDMARKS.LEFT_FOOT_INDEX].visibility = 0.25;
+      lm[LANDMARKS.RIGHT_FOOT_INDEX].visibility = 0.25;
+    }
+    return lm;
+  });
+
+  const res = runSequence(frames, 'Calf Raise', 150, { cameraView: 'front' });
+  assert.equal(res.events.length, 0, 'Toe visibility flicker must not produce phantom calf raise reps');
+});
+
+test('Arm Circles invalid rep always emits specific form error warning instead of correct_form', () => {
+  const frames = [-20, -80, -140, -200, -260, -320, -20, -80].map((deg, idx) => {
+    const lm = makeFrontBody();
+    const rad = (deg * Math.PI) / 180;
+    const sh = lm[LANDMARKS.LEFT_SHOULDER];
+    const dx = Math.cos(rad);
+    const dy = Math.sin(rad);
+    // Keep wrist moving on the circular shoulder-height path; bend elbow sharply off-axis mid-circle (idx 2..5)
+    const perpOffset = idx >= 2 && idx <= 5 ? 0.11 : 0;
+    lm[LANDMARKS.LEFT_WRIST] = { x: sh.x + dx * 0.16, y: sh.y + dy * 0.16, z: 0, visibility: 0.98 };
+    lm[LANDMARKS.LEFT_ELBOW] = {
+      x: sh.x + dx * 0.08 - dy * perpOffset,
+      y: sh.y + dy * 0.08 + dx * perpOffset,
+      z: 0,
+      visibility: 0.98,
+    };
+    lm[LANDMARKS.RIGHT_WRIST] = { x: lm[LANDMARKS.RIGHT_SHOULDER].x + 0.16, y: lm[LANDMARKS.RIGHT_SHOULDER].y, z: 0, visibility: 0.98 };
+    return lm;
+  });
+
+  let state = {};
+  const completed = [];
+  let t = 10000;
+  for (const lm of frames) {
+    t += 150;
+    const res = analyzePose(lm, 'Arm Circles', state, { cameraView: 'front', nowMs: t });
+    state = res.newState;
+    if (res.repCompleted) completed.push(res);
+  }
+  assert.equal(completed.length, 1);
+  assert.equal(completed[0].repOutcome, 'INCORRECT');
+  assert.ok(completed[0].warning && completed[0].warning !== 'correct_form', `Expected specific fault key, got ${completed[0].warning}`);
+  assert.equal(completed[0].statusLevel, 'red');
+});
+
+test('Bicep Curl locks active arm through full rep without mid-rep side switching', () => {
+  // Left arm curls 165 -> 58 -> 160 while right arm sits slightly bent at 142
+  const frames = [165, 130, 62, 58, 105, 152].map((a) => {
+    const lm = makeFrontBody();
+    setArmAngles(lm, 'left', a);
+    setArmAngles(lm, 'right', 142);
+    return lm;
+  });
+  const res = runSequence(frames, 'Bicep Curl', 150, { cameraView: 'front' });
+  assert.equal(res.events.length, 1);
+  assert.equal(res.events[0].outcome, 'CORRECT');
+});
+
+test('Stalling mid-eccentric (>1.2s before reaching bottom) emits INCOMPLETE instead of sticking forever', () => {
+  const stand = makeFrontBody();
+  const partialSquat = makeFrontBody();
+  partialSquat[LANDMARKS.LEFT_HIP].y = 0.67;
+  partialSquat[LANDMARKS.RIGHT_HIP].y = 0.67;
+  partialSquat[LANDMARKS.LEFT_KNEE].x = 0.42;
+  partialSquat[LANDMARKS.RIGHT_KNEE].x = 0.58;
+  partialSquat[LANDMARKS.LEFT_KNEE].z = -0.05;
+  partialSquat[LANDMARKS.RIGHT_KNEE].z = -0.05;
+
+  const frames = [
+    stand,
+    stand,
+    ...Array.from({ length: 12 }, () => partialSquat),
+  ];
+  const res = runSequence(frames, 'Squat', 150, { cameraView: 'front' });
+  assert.equal(res.events.length, 1);
+  assert.equal(res.events[0].outcome, 'INCOMPLETE');
+});
+
+test('Plank pause gap (>1.5s between timestamps) does not grant free hold credit', () => {
+  const goodPlank = () => {
+    const lm = makeFrontBody();
+    lm[LANDMARKS.NOSE] = { x: 0.16, y: 0.42, z: 0, visibility: 0.98 };
+    lm[LANDMARKS.LEFT_SHOULDER] = { x: 0.25, y: 0.46, z: 0, visibility: 0.98 };
+    lm[LANDMARKS.RIGHT_SHOULDER] = { x: 0.25, y: 0.46, z: 0.03, visibility: 0.96 };
+    lm[LANDMARKS.LEFT_ELBOW] = { x: 0.25, y: 0.56, z: 0, visibility: 0.98 };
+    lm[LANDMARKS.RIGHT_ELBOW] = { x: 0.25, y: 0.56, z: 0.03, visibility: 0.96 };
+    lm[LANDMARKS.LEFT_WRIST] = { x: 0.25, y: 0.66, z: 0, visibility: 0.98 };
+    lm[LANDMARKS.RIGHT_WRIST] = { x: 0.25, y: 0.66, z: 0.03, visibility: 0.96 };
+    lm[LANDMARKS.LEFT_HIP] = { x: 0.50, y: 0.54, z: 0, visibility: 0.98 };
+    lm[LANDMARKS.RIGHT_HIP] = { x: 0.50, y: 0.54, z: 0.03, visibility: 0.96 };
+    lm[LANDMARKS.LEFT_ANKLE] = { x: 0.80, y: 0.64, z: 0, visibility: 0.97 };
+    lm[LANDMARKS.RIGHT_ANKLE] = { x: 0.80, y: 0.64, z: 0.03, visibility: 0.95 };
+    return lm;
+  };
+  let state = {};
+  let completed = 0;
+  // Two ticks separated by 10 seconds (e.g. paused workout) must not credit hold intervals
+  [1000, 11000, 11500, 21500, 22000].forEach((nowMs) => {
+    const res = analyzePose(goodPlank(), 'Plank', state, { cameraView: 'side', nowMs });
+    state = res.newState;
+    if (res.repCompleted) completed += 1;
+  });
+  assert.equal(completed, 0, 'Large pause gaps must not accumulate hold rep time');
+});
+
+test('Slow 22-frame Bicep Curl catches a sustained elbow fault at peak instead of passing as valid', () => {
+  const seqAngles = [165, 160, 145, 130, 115, 100, 85, 70, 60, 56, 55, 56, 60, 72, 88, 104, 120, 134, 145, 154, 160, 164];
+  const frames = seqAngles.map((a, idx) => {
+    const lm = makeFrontBody();
+    const drift = idx >= 10 && idx <= 12 ? 0.14 : 0;
+    setArmAngles(lm, 'left', a, { elbowDriftX: -drift });
+    setArmAngles(lm, 'right', a, { elbowDriftX: drift });
+    return lm;
+  });
+
+  const res = runSequence(frames, 'Bicep Curl', 120, { cameraView: 'front' });
+  assert.equal(res.events.length, 1);
+  assert.equal(res.events[0].outcome, 'INCORRECT');
+  assert.ok(res.warnings.includes('warn_bicep_elbow'));
+});
+
+test('Phase 1 fault rules catch asymmetric Front Raise, Leg Raise hip lift, and symmetric non-twist Bicycle Crunch', () => {
+  // 1. Asymmetric Front Raise
+  const makeRaise = (lDeg, rDeg) => {
+    const lm = makeFrontBody();
+    const setArm = (shIdx, elIdx, wrIdx, hipIdx, deg, sideSign) => {
+      const sh = lm[shIdx];
+      const hip = lm[hipIdx];
+      const downAng = Math.atan2(hip.y - sh.y, hip.x - sh.x);
+      const armAng = downAng + (sideSign * deg * Math.PI) / 180;
+      lm[elIdx] = { x: sh.x + Math.cos(armAng) * 0.14, y: sh.y + Math.sin(armAng) * 0.14, z: 0, visibility: 0.98 };
+      lm[wrIdx] = { x: sh.x + Math.cos(armAng) * 0.28, y: sh.y + Math.sin(armAng) * 0.28, z: 0, visibility: 0.98 };
+    };
+    setArm(LANDMARKS.LEFT_SHOULDER, LANDMARKS.LEFT_ELBOW, LANDMARKS.LEFT_WRIST, LANDMARKS.LEFT_HIP, lDeg, -1);
+    setArm(LANDMARKS.RIGHT_SHOULDER, LANDMARKS.RIGHT_ELBOW, LANDMARKS.RIGHT_WRIST, LANDMARKS.RIGHT_HIP, rDeg, 1);
+    return lm;
+  };
+  const asymRaise = [
+    makeRaise(22, 22),
+    makeRaise(22, 22),
+    makeRaise(88, 42),
+    makeRaise(88, 42),
+    makeRaise(24, 24),
+    makeRaise(24, 24),
+  ];
+  const raiseRes = runSequence(asymRaise, 'Front Raise', 150, { cameraView: 'side' });
+  assert.equal(raiseRes.events.length, 1);
+  assert.equal(raiseRes.events[0].outcome, 'INCORRECT');
+  assert.ok(raiseRes.warnings.includes('warn_shoulder_symmetry'));
+
+  // 2. Symmetric both-knees-tucked Bicycle Crunch without cross-twist must not count valid twist reps
+  const neutralCrunch = () => {
+    const lm = makeFrontBody();
+    lm[LANDMARKS.LEFT_SHOULDER] = { x: 0.30, y: 0.56, z: 0, visibility: 0.98 };
+    lm[LANDMARKS.RIGHT_SHOULDER] = { x: 0.38, y: 0.56, z: 0, visibility: 0.98 };
+    lm[LANDMARKS.LEFT_HIP] = { x: 0.60, y: 0.56, z: 0, visibility: 0.98 };
+    lm[LANDMARKS.RIGHT_HIP] = { x: 0.68, y: 0.56, z: 0, visibility: 0.98 };
+    lm[LANDMARKS.LEFT_ELBOW] = { x: 0.45, y: 0.48, z: 0, visibility: 0.98 };
+    lm[LANDMARKS.RIGHT_ELBOW] = { x: 0.45, y: 0.48, z: 0, visibility: 0.98 };
+    lm[LANDMARKS.LEFT_KNEE] = { x: 0.46, y: 0.48, z: 0, visibility: 0.98 };
+    lm[LANDMARKS.RIGHT_KNEE] = { x: 0.46, y: 0.48, z: 0, visibility: 0.98 };
+    return lm;
+  };
+  const bikeSym = runSequence([neutralCrunch(), neutralCrunch(), neutralCrunch()], 'Bicycle Crunch', 160, { cameraView: 'side' });
+  assert.equal(bikeSym.events.filter((e) => e.outcome === 'CORRECT').length, 0);
+});
+
+test('smoothLandmarksForDisplay snaps zero-lag on rapid movement & direction changes while damping rest jitter', () => {
+  // 1. Resting micro-jitter (0.0025 step) stays damped (< raw delta)
+  const rest1 = makeFrontBody();
+  let state = { prev: null, missingCounts: {} };
+  let res = smoothLandmarksForDisplay(rest1, state);
+  state = res.filterState;
+
+  const restJitter = makeFrontBody();
+  restJitter[LANDMARKS.LEFT_WRIST].y += 0.003;
+  res = smoothLandmarksForDisplay(restJitter, state);
+  const dampedDelta = Math.abs(res.landmarks[LANDMARKS.LEFT_WRIST].y - rest1[LANDMARKS.LEFT_WRIST].y);
+  assert.ok(dampedDelta < 0.002, `Expected damped jitter < 0.002, got ${dampedDelta}`);
+  state = res.filterState;
+
+  // 2. Rapid movement (0.08 jump per frame) snaps immediately with zero trailing lag
+  const fastMove = makeFrontBody();
+  fastMove[LANDMARKS.LEFT_WRIST].y = 0.25;
+  res = smoothLandmarksForDisplay(fastMove, state);
+  assert.equal(res.landmarks[LANDMARKS.LEFT_WRIST].y, 0.25);
+
+  // 3. Sudden direction reversal tracks immediately without overshoot/tail lag
+  const reverseMove = makeFrontBody();
+  reverseMove[LANDMARKS.LEFT_WRIST].y = 0.52;
+  res = smoothLandmarksForDisplay(reverseMove, res.filterState);
+  assert.equal(res.landmarks[LANDMARKS.LEFT_WRIST].y, 0.52);
+});
+
+test('10 FPS (100ms/frame) 14-frame Squat with 2-frame (200ms) knee valgus at peak is caught as INCORRECT', () => {
+  const drops = [0, 0.03, 0.06, 0.10, 0.14, 0.17, 0.18, 0.18, 0.16, 0.13, 0.09, 0.05, 0.01, 0];
+  const frames = drops.map((drop, i) => {
+    const lm = makeFrontBody();
+    lm[LANDMARKS.LEFT_HIP].y += drop;
+    lm[LANDMARKS.RIGHT_HIP].y += drop;
+    lm[LANDMARKS.LEFT_SHOULDER].y += drop * 0.9;
+    lm[LANDMARKS.RIGHT_SHOULDER].y += drop * 0.9;
+    if (i === 6 || i === 7) {
+      lm[LANDMARKS.LEFT_KNEE].x = 0.485;
+      lm[LANDMARKS.RIGHT_KNEE].x = 0.515;
+    }
+    return lm;
+  });
+  const res = runSequence(frames, 'Squat', 100);
+  assert.equal(res.events.length, 1);
+  assert.equal(res.events[0].outcome, 'INCORRECT');
+  assert.ok(res.warnings.includes('warn_squat_valgus'));
+});
+
+test('10-12 FPS 4-frame fast ballistic Bicep Curl (<280ms) is rejected with warn_too_fast', () => {
+  const frames = [165, 110, 56, 155].map((a) => {
+    const lm = makeFrontBody();
+    setArmAngles(lm, 'left', a);
+    setArmAngles(lm, 'right', a);
+    return lm;
+  });
+  const res = runSequence(frames, 'Bicep Curl', 75);
+  assert.equal(res.events.length, 1);
+  assert.equal(res.events[0].outcome, 'INCORRECT');
+  assert.equal(res.events[0].warning, 'warn_too_fast');
+});
+
+test('Bouncing shallow quarter-squat & shallow half-curl reversals in ECCENTRIC_PHASE emit INCOMPLETE instead of hanging at 0', () => {
+  // 1. Squat descends partway (~0.12 drop, knees bend slightly outward without valgus, never reaches 100 deg bottom)
+  //    then reverses halfway up and holds mid-range without reaching returnThreshold (146 deg)
+  const bounceDrops = [0, 0.06, 0.11, 0.12, 0.05, 0.04, 0.09, 0.11];
+  const squatFrames = bounceDrops.map((drop) => {
+    const lm = makeFrontBody();
+    lm[LANDMARKS.LEFT_HIP].y += drop;
+    lm[LANDMARKS.RIGHT_HIP].y += drop;
+    lm[LANDMARKS.LEFT_SHOULDER].y += drop * 0.9;
+    lm[LANDMARKS.RIGHT_SHOULDER].y += drop * 0.9;
+    lm[LANDMARKS.LEFT_KNEE].x -= drop * 0.45;
+    lm[LANDMARKS.RIGHT_KNEE].x += drop * 0.45;
+    return lm;
+  });
+  const squatRes = runSequence(squatFrames, 'Squat', 150);
+  assert.equal(squatRes.events.filter((e) => e.outcome === 'CORRECT').length, 0);
+  assert.ok(squatRes.events.some((e) => e.outcome === 'INCOMPLETE'), `Expected Squat INCOMPLETE bounce rep, got ${JSON.stringify(squatRes.events)}`);
+
+  // 2. Bicep Curl shallow half-curl (165 -> 88 -> 120 -> 126) reverses mid-eccentric without reaching 58 deg or returning to 142 deg
+  const curlFrames = [165, 130, 88, 120, 126, 132].map((a) => {
+    const lm = makeFrontBody();
+    setArmAngles(lm, 'left', a);
+    setArmAngles(lm, 'right', a);
+    return lm;
+  });
+  const curlRes = runSequence(curlFrames, 'Bicep Curl', 150);
+  assert.equal(curlRes.events.filter((e) => e.outcome === 'CORRECT').length, 0);
+  assert.ok(curlRes.events.some((e) => e.outcome === 'INCOMPLETE'), `Expected Curl INCOMPLETE bounce rep, got ${JSON.stringify(curlRes.events)}`);
+});
+
+test('Front-view Squat detects knee valgus via hip width even when one ankle is occluded', () => {
+  const drops = [0, 0.06, 0.14, 0.16, 0.14, 0.06, 0];
+  const frames = drops.map((drop, i) => {
+    const lm = makeFrontBody();
+    lm[LANDMARKS.LEFT_HIP].y += drop;
+    lm[LANDMARKS.RIGHT_HIP].y += drop;
+    lm[LANDMARKS.LEFT_SHOULDER].y += drop * 0.9;
+    lm[LANDMARKS.RIGHT_SHOULDER].y += drop * 0.9;
+    // Right foot cut off at bottom edge of laptop webcam
+    lm[LANDMARKS.RIGHT_ANKLE].visibility = 0.20;
+    if (i >= 2 && i <= 4) {
+      lm[LANDMARKS.LEFT_KNEE].x = 0.485;
+      lm[LANDMARKS.RIGHT_KNEE].x = 0.515;
+    }
+    return lm;
+  });
+  const res = runSequence(frames, 'Squat', 150);
+  assert.equal(res.events.filter((e) => e.outcome === 'CORRECT').length, 0);
+  assert.equal(res.events[0].outcome, 'INCORRECT');
+  assert.ok(res.warnings.includes('warn_squat_valgus'));
+});
+
+test('Alternating High Knees sustained hunched partial attempt returning to neutral counts as INCORRECT', () => {
+  const frames = [];
+  // Neutral upright start
+  frames.push(makeFrontBody());
+  // 5 consecutive frames hunching forward while raising knee only partway (not hitting peak target)
+  for (let i = 0; i < 5; i++) {
+    const lm = makeFrontBody();
+    lm[LANDMARKS.LEFT_SHOULDER].x += 0.12;
+    lm[LANDMARKS.RIGHT_SHOULDER].x += 0.12;
+    lm[LANDMARKS.LEFT_KNEE].y = lm[LANDMARKS.LEFT_HIP].y + 0.09; // partway lift (above neutralThreshold, below active lift)
+    frames.push(lm);
+  }
+  // Return to neutral standing
+  frames.push(makeFrontBody());
+  frames.push(makeFrontBody());
+  const res = runSequence(frames, 'High Knees', 120);
+  assert.equal(res.events.filter((e) => e.outcome === 'CORRECT').length, 0);
+  assert.ok(res.events.some((e) => e.outcome === 'INCORRECT'), `Expected INCORRECT rep, got ${JSON.stringify(res.events)}`);
+  assert.ok(res.warnings.includes('warn_torso_upright'));
 });

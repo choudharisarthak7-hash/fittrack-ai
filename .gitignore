@@ -72,3 +72,9 @@ Thumbs.db
 desktop.ini
 
 /backend/.env
+
+# Local generated keys, tooling hooks & merge backups
+vapid_keys.json
+**/vapid_keys.json
+.github/
+_merge_review/
